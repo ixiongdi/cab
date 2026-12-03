@@ -180,6 +180,7 @@ test {
     _ = @import("protocol/anthropic.zig");
     _ = @import("protocol/chat.zig");
     _ = @import("protocol/ir.zig");
+    _ = @import("protocol/responses.zig");
     _ = @import("protocol/translate_test.zig");
     _ = @import("store.zig");
     _ = @import("usage.zig");

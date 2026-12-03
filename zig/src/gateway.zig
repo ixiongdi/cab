@@ -9,6 +9,7 @@ const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
 const chat_mod = @import("protocol/chat.zig");
 const ir = @import("protocol/ir.zig");
+const responses_mod = @import("protocol/responses.zig");
 const translate_mod = @import("protocol/translate.zig");
 const usage_mod = @import("usage.zig");
 const util = @import("util.zig");
@@ -294,7 +295,9 @@ fn protocolForKind(kind: config_mod.ProviderKind) ir.Protocol {
 
 fn translatable(client: ir.Protocol, upstream: ir.Protocol) bool {
     return (client == .anthropic and upstream == .chat) or
-        (client == .chat and upstream == .anthropic);
+        (client == .chat and upstream == .anthropic) or
+        (client == .responses and (upstream == .chat or upstream == .anthropic)) or
+        ((client == .anthropic or client == .chat) and upstream == .responses);
 }
 
 fn readUpstreamBody(
@@ -330,7 +333,7 @@ fn respondClientError(
     arena: std.mem.Allocator,
 ) void {
     const status = util.statusFromCode(status_code);
-    if (protocol != .chat) {
+    if (protocol == .anthropic) {
         util.respondError(req, status, "api_error", message);
         return;
     }
@@ -368,9 +371,9 @@ fn translate(
             util.respondError(req, .bad_request, "invalid_request_error", "invalid Chat request");
             return .{ .status = 400, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid Chat request" };
         },
-        .responses => {
-            util.respondError(req, .not_implemented, "not_implemented_error", "Responses translation is not implemented");
-            return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        .responses => responses_mod.read(arena, root) catch {
+            util.respondError(req, .bad_request, "invalid_request_error", "invalid Responses request");
+            return .{ .status = 400, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid Responses request" };
         },
     };
     request.stream = is_stream;
@@ -384,14 +387,21 @@ fn translate(
             util.respondError(req, .internal_server_error, "api_error", "failed to build the upstream request");
             return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
         },
-        .responses => unreachable,
+        .responses => responses_mod.build(arena, request, selection.model) catch {
+            util.respondError(req, .internal_server_error, "api_error", "failed to build the upstream request");
+            return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        },
     };
     const upstream_body = ir.stringify(arena, upstream_value) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
     };
 
-    const upstream_path = if (upstream_protocol == .chat) "/v1/chat/completions" else "/v1/messages";
+    const upstream_path = switch (upstream_protocol) {
+        .chat => "/v1/chat/completions",
+        .anthropic => "/v1/messages",
+        .responses => "/v1/responses",
+    };
     const upstream_url = joinUrl(arena, selection.provider.base_url, upstream_path) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
@@ -464,7 +474,7 @@ fn translate(
         };
 
         if (std.mem.startsWith(u8, content_type, "text/event-stream")) {
-            var translator = translate_mod.Translator.init(arena, client_protocol, upstream_protocol) orelse {
+            var translator = translate_mod.Translator.init(arena, client_protocol, upstream_protocol, &body_writer.writer) orelse {
                 body_writer.end() catch {};
                 util.respondError(req, .not_implemented, "not_implemented_error", "unsupported protocol pair");
                 return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
@@ -504,7 +514,7 @@ fn translate(
         switch (client_protocol) {
             .anthropic => translate_mod.writeAnthropicResultSse(arena, &body_writer.writer, result, selection.model) catch {},
             .chat => translate_mod.writeChatResultSse(arena, &body_writer.writer, result, selection.model, 0) catch {},
-            .responses => {},
+            .responses => responses_mod.writeResultSse(arena, &body_writer.writer, result, selection.model) catch {},
         }
         body_writer.end() catch {};
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .usage = result.usage };
@@ -551,7 +561,7 @@ fn resultFrom(protocol: ir.Protocol, arena: std.mem.Allocator, root: std.json.Va
     return switch (protocol) {
         .anthropic => anthropic_mod.resultFromJson(arena, root),
         .chat => chat_mod.resultFromJson(arena, root),
-        .responses => .{},
+        .responses => responses_mod.resultFromJson(arena, root),
     };
 }
 
@@ -564,7 +574,7 @@ fn renderForClient(
     return switch (protocol) {
         .anthropic => anthropic_mod.render(arena, result, model, result.id),
         .chat => chat_mod.render(arena, result, model, 0),
-        .responses => error.Unsupported,
+        .responses => responses_mod.render(arena, result, model),
     };
 }
 
