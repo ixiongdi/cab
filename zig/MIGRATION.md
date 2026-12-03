@@ -24,7 +24,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
 | management API | `internal/gui` | provider/group/route CRUD + persistence/hot reload |
 | CLI | `internal/cli` | `--config`, `--magpie`, `--init`, run; read-only `providers`/`groups`/`routes`/`gateway` |
-| GUI (Wails) | `internal/gui` | not ported; decision pending |
+| GUI (Wails) | `internal/gui` | embedded management SPA: providers/groups/routes/gateway/usage; Wails shell not ported |
 | plugins / MCP / artifacts | `internal/plugin`, `internal/artifact` | not ported |
 | agents / sessions / catalog | `internal/agent`, `internal/sessions`, `internal/catalog` | not ported |
 | quotas / affinity / usage ledger | `internal/gateway`, `internal/usage` | session/key affinity persisted with TTL; usage summary + records |
@@ -36,6 +36,13 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 - `--magpie PATH`: run directly against `~/.config/magpie/providers.json`.
 - Read-only `/api/providers`, `/api/groups`, `/api/routes`, `/api/gateway`.
 - Provider health, retry, fallback; group candidate expansion.
+
+## GUI
+
+`src/ui/index.html` is embedded with `@embedFile` and served at `/`. It is a
+plain HTML/CSS/JS management page for the APIs above; no Node build, no
+external assets. Wails-specific desktop shell and agents/plugins pages remain
+out of the Zig port.
 
 ## Next
 

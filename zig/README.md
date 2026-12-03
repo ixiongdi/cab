@@ -69,6 +69,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
 | `/api/usage/records` 用量明细 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
+| 内嵌 Web GUI（供应商/路由组/路由/网关/用量） | ✅ 零依赖单页 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
@@ -92,6 +93,9 @@ zig build test
 
 # 编辑配置后启动，默认 127.0.0.1:3125
 ./zig-out/bin/cabz.exe
+
+# 浏览器打开内嵌管理界面
+# http://127.0.0.1:3125/
 
 # 或直接读取 Magpie 的 providers.json（供应商 + 路由组）
 ./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json"
@@ -269,6 +273,7 @@ zig/
 │   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
 │   ├── usage.zig          # JSON/SSE token 与成本提取
 │   ├── config.zig       # Provider / Route / Group 数据模型
+│   ├── ui/index.html    # 内嵌管理 UI（编译进二进制）
 │   ├── protocol/
 │   │   ├── ir.zig         # protocol-neutral Request/Result/Part
 │   │   ├── anthropic.zig  # Messages 读取/构建/响应

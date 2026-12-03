@@ -11,6 +11,8 @@ const util = @import("util.zig");
 
 pub const version = "0.1.0";
 
+const ui_html = @embedFile("ui/index.html");
+
 const ModelEntry = struct {
     type: []const u8 = "model",
     object: []const u8 = "model",
@@ -223,6 +225,16 @@ pub const Server = struct {
                     std.log.warn("failed to append request log: {t}", .{err});
                 };
             }
+        }
+
+        if ((request.head.method == .GET or request.head.method == .HEAD) and
+            (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, "/index.html")))
+        {
+            try request.respond(ui_html, .{
+                .extra_headers = &.{.{ .name = "content-type", .value = "text/html; charset=utf-8" }},
+            });
+            outcome.status = 200;
+            return;
         }
 
         if (request.head.method == .OPTIONS) {
