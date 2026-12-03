@@ -8,20 +8,23 @@ pub const Pin = struct {
     provider_id: []const u8,
     model: []const u8,
     key_hash: u64 = 0,
+    last_seen_ms: i64 = 0,
 };
 
 pub const Store = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
+    ttl_ms: i64,
     mutex: std.Io.Mutex = .init,
     pins: std.StringHashMap(Pin),
 
-    pub fn init(io: std.Io, allocator: std.mem.Allocator, path: []const u8) Store {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator, path: []const u8, ttl_seconds: u32) Store {
         var store: Store = .{
             .io = io,
             .allocator = allocator,
             .path = path,
+            .ttl_ms = @as(i64, @intCast(ttl_seconds)) * 1000,
             .pins = std.StringHashMap(Pin).init(allocator),
         };
         store.load();
@@ -38,7 +41,9 @@ pub const Store = struct {
         if (session.len == 0) return null;
         self.mutex.lock(self.io) catch return null;
         defer self.mutex.unlock(self.io);
-        return self.pins.get(session);
+        const pin = self.pins.get(session) orelse return null;
+        if (self.ttl_ms > 0 and self.nowMs() - pin.last_seen_ms > self.ttl_ms) return null;
+        return pin;
     }
 
     pub fn record(
@@ -52,11 +57,13 @@ pub const Store = struct {
         self.mutex.lock(self.io) catch return;
         defer self.mutex.unlock(self.io);
 
+        self.pruneLocked();
+        const now = self.nowMs();
         if (self.pins.getPtr(session)) |pin| {
-            pin.* = .{ .provider_id = provider_id, .model = model, .key_hash = key_hash };
+            pin.* = .{ .provider_id = provider_id, .model = model, .key_hash = key_hash, .last_seen_ms = now };
         } else {
             const owned = self.allocator.dupe(u8, session) catch return;
-            self.pins.put(owned, .{ .provider_id = provider_id, .model = model, .key_hash = key_hash }) catch {
+            self.pins.put(owned, .{ .provider_id = provider_id, .model = model, .key_hash = key_hash, .last_seen_ms = now }) catch {
                 self.allocator.free(owned);
                 return;
             };
@@ -69,6 +76,7 @@ pub const Store = struct {
         provider: []const u8,
         model: []const u8,
         key_hash: []const u8 = "",
+        last_seen_ms: i64 = 0,
     };
     const File = struct {
         version: u32 = 1,
@@ -99,10 +107,32 @@ pub const Store = struct {
                     continue;
                 },
                 .key_hash = key_hash,
+                .last_seen_ms = pin_record.last_seen_ms,
             }) catch {
                 self.allocator.free(owned_session);
             };
         }
+    }
+
+    fn pruneLocked(self: *Store) void {
+        if (self.ttl_ms <= 0) return;
+        const now = self.nowMs();
+        var expired = std.ArrayList([]const u8).empty;
+        defer expired.deinit(self.allocator);
+
+        var it = self.pins.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.last_seen_ms == 0 or now - entry.value_ptr.last_seen_ms > self.ttl_ms) {
+                expired.append(self.allocator, entry.key_ptr.*) catch return;
+            }
+        }
+        for (expired.items) |key| {
+            if (self.pins.remove(key)) self.allocator.free(key);
+        }
+    }
+
+    fn nowMs(self: *Store) i64 {
+        return std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
     }
 
     fn saveLocked(self: *Store) void {
@@ -120,6 +150,7 @@ pub const Store = struct {
                 .provider = entry.value_ptr.provider_id,
                 .model = entry.value_ptr.model,
                 .key_hash = hash,
+                .last_seen_ms = entry.value_ptr.last_seen_ms,
             }) catch return;
         }
 
@@ -148,7 +179,7 @@ pub const Store = struct {
 };
 
 test "affinity pin and key hash" {
-    var store = Store.init(std.testing.io, std.testing.allocator, "");
+    var store = Store.init(std.testing.io, std.testing.allocator, "", 0);
     defer store.deinit();
 
     try std.testing.expect(store.get("s1") == null);

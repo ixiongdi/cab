@@ -78,7 +78,7 @@ pub const Gateway = struct {
             .client = client,
             .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
             .key_health = key_health_mod.KeyHealth.init(io, allocator, config.fallback_cooldown_seconds),
-            .affinity = affinity_mod.Store.init(io, allocator, affinity_path),
+            .affinity = affinity_mod.Store.init(io, allocator, affinity_path, config.affinity_ttl_seconds),
         };
     }
 

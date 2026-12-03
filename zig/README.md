@@ -65,7 +65,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
-| 会话 affinity（provider/model/key 粘滞，auto/strict/off） | ✅ 持久化 |
+| 会话 affinity（provider/model/key 粘滞，auto/strict/off，TTL 清理） | ✅ 持久化 |
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
@@ -176,7 +176,8 @@ Gemini endpoint 暂不参与选路）。字段：
 - `affinity`：`auto` / `session` / `off` / `strict`。按 `x-magpie-session`、
   `x-claude-code-session-id` / `agent-id`、`x-codex-parent-thread-id` 把会话固定到上次成功的 provider/model；
   `strict` 在固定 provider 不可用时返回 503。粘滞结果写入 `~/.cabz/affinity.json`
-  （可用 `affinity_file` 覆盖），key 只存 hash。
+  （可用 `affinity_file` 覆盖），key 只存 hash；`affinity_ttl_seconds` 默认 7 天，
+  过期会话在下次写入时清理。
 - `max_attempts`：单请求最多上游尝试次数（1 关闭重试）。
 - `fallback_cooldown_seconds`：可重试失败后 provider 冷却基数，失败次数越多冷却越长（上限 5×）。
 

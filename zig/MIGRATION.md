@@ -27,7 +27,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | GUI (Wails) | `internal/gui` | not ported; decision pending |
 | plugins / MCP / artifacts | `internal/plugin`, `internal/artifact` | not ported |
 | agents / sessions / catalog | `internal/agent`, `internal/sessions`, `internal/catalog` | not ported |
-| quotas / affinity / usage ledger | `internal/gateway`, `internal/usage` | session/key affinity persisted; usage summary only |
+| quotas / affinity / usage ledger | `internal/gateway`, `internal/usage` | session/key affinity persisted with TTL; usage summary only |
 
 ## Ported this pass
 
