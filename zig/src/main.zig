@@ -158,11 +158,16 @@ pub fn main(init: std.process.Init) !void {
         std.log.warn("proxy environment ignored: {t}", .{err});
     };
 
+    const affinity_path = if (config.affinity_file.len > 0)
+        config.affinity_file
+    else
+        try defaultAffinityPath(arena, init);
+
     var server = server_mod.Server{
         .io = io,
         .allocator = allocator,
         .config = config,
-        .gateway = gateway_mod.Gateway.init(allocator, io, &config_store, &client),
+        .gateway = gateway_mod.Gateway.init(allocator, io, &config_store, &client, affinity_path),
         .store = store,
         .config_store = &config_store,
     };
@@ -237,6 +242,12 @@ fn defaultConfigPath(arena: std.mem.Allocator, init: std.process.Init) ![]const 
     const home = init.environ_map.get("USERPROFILE") orelse
         init.environ_map.get("HOME") orelse ".";
     return std.fmt.allocPrint(arena, "{s}/.cabz/config.json", .{home});
+}
+
+fn defaultAffinityPath(arena: std.mem.Allocator, init: std.process.Init) ![]const u8 {
+    const home = init.environ_map.get("USERPROFILE") orelse
+        init.environ_map.get("HOME") orelse ".";
+    return std.fmt.allocPrint(arena, "{s}/.cabz/affinity.json", .{home});
 }
 
 fn defaultLogDir(arena: std.mem.Allocator, init: std.process.Init) ![]const u8 {

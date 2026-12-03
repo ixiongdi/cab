@@ -139,6 +139,8 @@ pub const Config = struct {
     fallback_cooldown_seconds: u32 = 60,
     /// Conversation affinity: auto/session/off/strict.
     affinity: AffinityMode = .auto,
+    /// Affinity file; empty means ~/.cabz/affinity.json.
+    affinity_file: []const u8 = "",
     max_body_bytes: usize = 100 * 1024 * 1024,
     providers: []const Provider = &.{},
     groups: []const Group = &.{},

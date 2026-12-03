@@ -68,6 +68,7 @@ pub const Gateway = struct {
         io: std.Io,
         store: *config_store_mod.Store,
         client: *std.http.Client,
+        affinity_path: []const u8,
     ) Gateway {
         const config = store.load();
         return .{
@@ -77,7 +78,7 @@ pub const Gateway = struct {
             .client = client,
             .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
             .key_health = key_health_mod.KeyHealth.init(io, allocator, config.fallback_cooldown_seconds),
-            .affinity = affinity_mod.Store.init(io, allocator),
+            .affinity = affinity_mod.Store.init(io, allocator, affinity_path),
         };
     }
 
@@ -139,8 +140,10 @@ pub const Gateway = struct {
         };
 
         const session = util.affinitySession(headers);
+        var affinity_pin: ?affinity_mod.Pin = null;
         if (session) |session_id| {
             if (self.affinity.get(session_id)) |pin| {
+                affinity_pin = pin;
                 var pinned: ?Selection = null;
                 for (resolved.items) |candidate| {
                     if (std.mem.eql(u8, candidate.provider.id, pin.provider_id) and
@@ -219,7 +222,14 @@ pub const Gateway = struct {
                 self.health.recordFailure(candidate.provider.id, 0);
                 continue;
             };
-            const key = selectKey(self, candidate.provider, upstream_protocol, attempt, rotation);
+            const key = selectKey(
+                self,
+                candidate.provider,
+                upstream_protocol,
+                attempt,
+                rotation,
+                if (affinity_pin) |pin| pin.key_hash else 0,
+            );
             const result: Attempt = if (client == upstream_protocol)
                 attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, arena)
             else
@@ -232,7 +242,7 @@ pub const Gateway = struct {
                     if (outcome.status < 400) {
                         if (session) |session_id| {
                             if (config.affinity != .off) {
-                                self.affinity.record(session_id, candidate.provider.id, candidate.model);
+                                self.affinity.record(session_id, candidate.provider.id, candidate.model, std.hash.Wyhash.hash(0, key));
                             }
                         }
                     }
@@ -542,7 +552,16 @@ fn selectKey(
     protocol: ir.Protocol,
     attempt: u32,
     rotation: u64,
+    preferred_hash: u64,
 ) []const u8 {
+    if (preferred_hash != 0) {
+        for (provider.keys) |key| {
+            if (!keySuitable(key, protocol)) continue;
+            if (std.hash.Wyhash.hash(0, key.key) != preferred_hash) continue;
+            if (gateway.key_health.isAvailable(provider.id, key.key)) return key.key;
+        }
+    }
+
     var suitable: u32 = 0;
     var available: u32 = 0;
     for (provider.keys) |key| {
