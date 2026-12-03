@@ -65,6 +65,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
+| 会话 affinity（provider/model 粘滞，auto/strict/off） | ✅ 内存版 |
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
@@ -172,6 +173,9 @@ Gemini endpoint 暂不参与选路）。字段：
   `off` 关闭指定成员；`match` 是 `provider/model` glob，匹配到的模型追加在命名成员之后。
 - `routes[]`：`group` 路由到路由组，或直接写 `provider` + `model`；`match` 是请求模型名的 glob（如 `claude-*`）。
 - `routes[].fallback`：路由主候选之后追加的 provider/model；可跨协议。
+- `affinity`：`auto` / `session` / `off` / `strict`。按 `x-magpie-session`、
+  `x-claude-code-session-id` / `agent-id`、`x-codex-parent-thread-id` 把会话固定到上次成功的 provider/model；
+  `strict` 在固定 provider 不可用时返回 503。
 - `max_attempts`：单请求最多上游尝试次数（1 关闭重试）。
 - `fallback_cooldown_seconds`：可重试失败后 provider 冷却基数，失败次数越多冷却越长（上限 5×）。
 
@@ -226,7 +230,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - 删除被 route 引用的 group 会返回 400；先改 route 或删 route
 - `--magpie` 加载的 providers.json 只读，不会被写回
 - `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
-- 组级 affinity、sink、firstToken、patience、rules/classifier 待补
+- affinity 仅内存版，未落盘 `affinity.json`；尚未按 key/account 粘滞
+- 组级 sink、firstToken、patience、rules/classifier 待补
 - key 路由的 `smart` / `usage` / `drain` 是 rotate/weight 近似；没有 per-key usage 统计
 
 ## Claude Code 无头验证

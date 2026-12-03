@@ -67,6 +67,18 @@ pub const Fallback = struct {
     model: []const u8,
 };
 
+pub const AffinityMode = enum {
+    /// Keep a conversation on the provider/model that answered it, falling
+    /// back when it is unavailable.
+    auto,
+    /// Same as auto; reserved for Magpie's per-request turn mode.
+    session,
+    /// Prefer the pinned provider but fail over when it is unavailable.
+    off,
+    /// Keep a conversation on the pinned provider; fail when it is gone.
+    strict,
+};
+
 pub const Strategy = enum {
     /// Members are tried in the order written.
     ordered,
@@ -125,6 +137,8 @@ pub const Config = struct {
     max_attempts: u32 = 3,
     /// How long a provider rests after a retryable failure.
     fallback_cooldown_seconds: u32 = 60,
+    /// Conversation affinity: auto/session/off/strict.
+    affinity: AffinityMode = .auto,
     max_body_bytes: usize = 100 * 1024 * 1024,
     providers: []const Provider = &.{},
     groups: []const Group = &.{},

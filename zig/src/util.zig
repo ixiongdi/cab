@@ -32,6 +32,10 @@ pub const HeaderSnapshot = struct {
     user_agent: ?[]const u8 = null,
     cab_agent: ?[]const u8 = null,
     originator: ?[]const u8 = null,
+    magpie_session: ?[]const u8 = null,
+    claude_session: ?[]const u8 = null,
+    claude_agent: ?[]const u8 = null,
+    codex_parent: ?[]const u8 = null,
     anthropic_version: ?[]const u8 = null,
     anthropic_beta: ?[]const u8 = null,
     openai_beta: ?[]const u8 = null,
@@ -50,6 +54,14 @@ pub fn snapshotHeaders(
             snapshot.cab_agent = try allocator.dupe(u8, header.value);
         } else if (std.ascii.eqlIgnoreCase(header.name, "originator")) {
             snapshot.originator = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "x-magpie-session")) {
+            snapshot.magpie_session = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "x-claude-code-session-id")) {
+            snapshot.claude_session = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "x-claude-code-agent-id")) {
+            snapshot.claude_agent = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "x-codex-parent-thread-id")) {
+            snapshot.codex_parent = try allocator.dupe(u8, header.value);
         } else if (std.ascii.eqlIgnoreCase(header.name, "anthropic-version")) {
             snapshot.anthropic_version = try allocator.dupe(u8, header.value);
         } else if (std.ascii.eqlIgnoreCase(header.name, "anthropic-beta")) {
@@ -59,6 +71,16 @@ pub fn snapshotHeaders(
         }
     }
     return snapshot;
+}
+
+/// The conversation id used for affinity. A subagent's agent id wins over
+/// its lead's session id, so a subagent's cache is not charged to the lead.
+pub fn affinitySession(snapshot: HeaderSnapshot) ?[]const u8 {
+    if (snapshot.claude_agent) |value| if (value.len > 0) return value;
+    if (snapshot.magpie_session) |value| if (value.len > 0) return value;
+    if (snapshot.claude_session) |value| if (value.len > 0) return value;
+    if (snapshot.codex_parent) |value| if (value.len > 0) return value;
+    return null;
 }
 
 /// Map agent identification headers to the same ids the Rust gateway uses.

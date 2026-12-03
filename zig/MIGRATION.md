@@ -27,7 +27,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | GUI (Wails) | `internal/gui` | not ported; decision pending |
 | plugins / MCP / artifacts | `internal/plugin`, `internal/artifact` | not ported |
 | agents / sessions / catalog | `internal/agent`, `internal/sessions`, `internal/catalog` | not ported |
-| quotas / affinity / usage ledger | `internal/gateway`, `internal/usage` | usage summary only |
+| quotas / affinity / usage ledger | `internal/gateway`, `internal/usage` | session affinity (in-memory); usage summary only |
 
 ## Ported this pass
 
@@ -44,7 +44,8 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
    still pending.
 2. Gemini endpoint selection and native Gemini protocol.
 3. Group routing modes (`smart`/`rotate`/`usage`/`weight`/`drain`),
-   `sink`, `firstToken`, `patience`, rules/classifier, affinity.
+   `sink`, `firstToken`, `patience`, rules/classifier; persist affinity and
+   pin keys/accounts.
 4. Provider/group/route CRUD and atomic persistence/hot reload are done.
 5. Differential harness: build Magpie with Go 1.26.8, replay recorded
    requests against both binaries, normalize SSE/usage/error shapes.

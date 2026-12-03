@@ -7,6 +7,7 @@
 const std = @import("std");
 const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
+const affinity_mod = @import("affinity.zig");
 const config_store_mod = @import("config_store.zig");
 const health_mod = @import("health.zig");
 const key_health_mod = @import("key_health.zig");
@@ -59,6 +60,7 @@ pub const Gateway = struct {
     client: *std.http.Client,
     health: health_mod.Health,
     key_health: key_health_mod.KeyHealth,
+    affinity: affinity_mod.Store,
     rotation_seq: std.atomic.Value(u64) = .init(0),
 
     pub fn init(
@@ -75,12 +77,14 @@ pub const Gateway = struct {
             .client = client,
             .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
             .key_health = key_health_mod.KeyHealth.init(io, allocator, config.fallback_cooldown_seconds),
+            .affinity = affinity_mod.Store.init(io, allocator),
         };
     }
 
     pub fn deinit(self: *Gateway) void {
         self.health.deinit();
         self.key_health.deinit();
+        self.affinity.deinit();
     }
 
     /// Handle `/v1/messages`, `/v1/chat/completions`, or `/v1/responses`.
@@ -119,7 +123,7 @@ pub const Gateway = struct {
 
         const config = self.store.load();
         const rotation = self.rotation_seq.fetchAdd(1, .monotonic);
-        const resolved = resolveRequestRotated(config, requested_model, arena, rotation) catch |err| {
+        var resolved = resolveRequestRotated(config, requested_model, arena, rotation) catch |err| {
             if (err == error.OutOfMemory) {
                 util.respondError(req, .internal_server_error, "api_error", "out of memory");
                 return .{ .status = 500, .bytes_in = body.len };
@@ -133,6 +137,46 @@ pub const Gateway = struct {
             util.respondError(req, .not_found, "model_not_found", message);
             return .{ .status = 404, .bytes_in = body.len, .error_message = message };
         };
+
+        const session = util.affinitySession(headers);
+        if (session) |session_id| {
+            if (self.affinity.get(session_id)) |pin| {
+                var pinned: ?Selection = null;
+                for (resolved.items) |candidate| {
+                    if (std.mem.eql(u8, candidate.provider.id, pin.provider_id) and
+                        std.mem.eql(u8, candidate.model, pin.model))
+                    {
+                        pinned = candidate;
+                        break;
+                    }
+                }
+                if (pinned) |match| {
+                    var reordered = std.ArrayList(Selection).empty;
+                    reordered.append(arena, match) catch {
+                        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+                        return .{ .status = 500, .provider = match.provider.id, .model = match.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" };
+                    };
+                    for (resolved.items) |candidate| {
+                        if (candidate.provider == match.provider and std.mem.eql(u8, candidate.model, match.model)) continue;
+                        reordered.append(arena, candidate) catch {
+                            util.respondError(req, .internal_server_error, "api_error", "out of memory");
+                            return .{ .status = 500, .provider = match.provider.id, .model = match.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" };
+                        };
+                    }
+                    resolved = reordered;
+                } else if (config.affinity == .strict) {
+                    util.respondError(req, .service_unavailable, "affinity_error", "affinity provider is unavailable");
+                    return .{
+                        .status = 503,
+                        .provider = pin.provider_id,
+                        .model = pin.model,
+                        .stream = is_stream,
+                        .bytes_in = body.len,
+                        .error_message = "affinity provider is unavailable",
+                    };
+                }
+            }
+        }
 
         const candidates = self.orderCandidates(arena, resolved) catch {
             util.respondError(req, .internal_server_error, "api_error", "out of memory");
@@ -185,6 +229,13 @@ pub const Gateway = struct {
                 .done => |outcome| {
                     self.health.recordSuccess(candidate.provider.id);
                     self.key_health.recordSuccess(candidate.provider.id, key);
+                    if (outcome.status < 400) {
+                        if (session) |session_id| {
+                            if (config.affinity != .off) {
+                                self.affinity.record(session_id, candidate.provider.id, candidate.model);
+                            }
+                        }
+                    }
                     return outcome;
                 },
                 .retry => |info| {
