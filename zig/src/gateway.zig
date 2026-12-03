@@ -193,6 +193,9 @@ pub const Gateway = struct {
 
         const client_protocol = protocolForPath(path);
         const max_attempts = @max(1, config.max_attempts);
+        const selected_group = requestedGroup(config, requested_model);
+        const patience_attempts = if (selected_group) |group| @min(group.patience, 60) else 0;
+        const total_attempts = @min(max_attempts + patience_attempts, 120);
         var last_status: u16 = 502;
         var last_message: []const u8 = "upstream failed";
         var last_selection = primary;
@@ -200,7 +203,7 @@ pub const Gateway = struct {
         var retry_after_ms: i64 = 0;
         var attempt: u32 = 0;
 
-        while (attempt < max_attempts) : (attempt += 1) {
+        while (attempt < total_attempts) : (attempt += 1) {
             const candidate = candidates.items[attempt % candidates.items.len];
             last_selection = candidate;
 
@@ -965,6 +968,35 @@ fn buildHeaders(
     }
 
     return headers.items;
+}
+
+fn requestedGroup(config: *const Config, requested: []const u8) ?*const config_mod.Group {
+    const model = std.mem.trim(u8, requested, " \t\r\n");
+
+    if (isAuto(model)) {
+        if (config_mod.findRoute(config, "auto")) |route| {
+            if (route.group.len > 0) return config_mod.findGroup(config, route.group);
+        }
+        if (config.routes.len > 0 and config.routes[0].group.len > 0) {
+            return config_mod.findGroup(config, config.routes[0].group);
+        }
+        return null;
+    }
+    if (std.mem.startsWith(u8, model, "group/")) {
+        return config_mod.findGroup(config, model["group/".len..]);
+    }
+    if (config_mod.findGroup(config, model)) |group| return group;
+    if (config_mod.findRoute(config, model)) |route| {
+        if (route.group.len > 0) return config_mod.findGroup(config, route.group);
+    }
+    for (config.routes) |*route| {
+        for (route.match) |pattern| {
+            if (globMatch(pattern, model) and route.group.len > 0) {
+                return config_mod.findGroup(config, route.group);
+            }
+        }
+    }
+    return null;
 }
 
 pub fn resolveRequest(

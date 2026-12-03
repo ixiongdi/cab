@@ -64,6 +64,9 @@ const GroupView = struct {
     members: []const []const u8,
     weights: []const u32,
     pick: []const u8,
+    sink: bool,
+    first_token: u32,
+    patience: u32,
     enabled: bool,
 };
 
@@ -1107,6 +1110,9 @@ fn groupView(group: config_mod.Group) GroupView {
         .members = group.members,
         .weights = group.weights,
         .pick = group.pick,
+        .sink = group.sink,
+        .first_token = group.first_token,
+        .patience = group.patience,
         .enabled = group.enabled,
     };
 }

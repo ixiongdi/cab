@@ -63,7 +63,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
 | 供应商多 endpoint / 多 key 轮换 | ✅ |
 | per-key 健康冷却、key 级协议过滤 | ✅ |
-| 路由组 match / off / weighted | ✅ |
+| 路由组 match / off / weighted / patience | ✅ patience 近似 |
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
 | 会话 affinity（provider/model/key 粘滞，auto/strict/off，TTL 清理） | ✅ 持久化 |
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
@@ -234,7 +234,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
 - affinity 已落盘，但仍是简单 JSON 重写；没有 Magpie 的 30 分钟会话清理/窗口
 - key 已按 hash 粘滞；账号（accounts）粘滞待补
-- 组级 sink、firstToken、patience、rules/classifier 待补
+- 组级 `patience` 已按 extry 次数近似；`sink` / `firstToken` 已映射但行为待补
+- 组级 rules/classifier 待补
 - key 路由的 `smart` / `usage` / `drain` 是 rotate/weight 近似；没有 per-key usage 统计
 
 ## Claude Code 无头验证

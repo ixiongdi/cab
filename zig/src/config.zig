@@ -106,6 +106,12 @@ pub const Group = struct {
     match: []const []const u8 = &.{},
     /// The member a manual group sends every request to.
     pick: []const u8 = "",
+    /// 429 with quota left goes behind the others (kept for the next port).
+    sink: bool = false,
+    /// Seconds to wait for the first streamed token (kept for the next port).
+    first_token: u32 = 0,
+    /// Seconds to keep retrying after every member failed retryably.
+    patience: u32 = 0,
     enabled: bool = true,
 };
 

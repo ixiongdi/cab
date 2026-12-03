@@ -41,6 +41,9 @@ pub const Group = struct {
     pick: []const u8 = "",
     routing: []const u8 = "",
     strategy: []const u8 = "",
+    sink: bool = false,
+    firstToken: u32 = 0,
+    patience: u32 = 0,
 };
 
 pub const File = struct {
@@ -113,6 +116,9 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
             .off = try dupeList(allocator, group.off),
             .match = try dupeList(allocator, group.match),
             .pick = try allocator.dupe(u8, group.pick),
+            .sink = group.sink,
+            .first_token = group.firstToken,
+            .patience = group.patience,
             .enabled = true,
         });
     }
