@@ -1,9 +1,10 @@
-//! HTTP/1.1 front door: routing, auth, model discovery, and request logging.
+//! HTTP/1.1 front door: routing, auth, model discovery, management API, and
+//! request logging.
 
 const std = @import("std");
 const config_mod = @import("config.zig");
 const gateway_mod = @import("gateway.zig");
-const logger_mod = @import("logger.zig");
+const store_mod = @import("store.zig");
 const util = @import("util.zig");
 
 pub const version = "0.1.0";
@@ -25,12 +26,32 @@ const ModelList = struct {
     last_id: []const u8 = "",
 };
 
+const UsageOut = struct {
+    total_requests: i64,
+    total_input_tokens: i64,
+    total_output_tokens: i64,
+    total_cost_usd: f64,
+    by_provider: std.json.Value,
+    by_model: std.json.Value,
+    by_agent: std.json.Value,
+};
+
+const DashboardOut = struct {
+    total_requests: i64,
+    total_tokens: i64,
+    active_providers: i64,
+    active_models: i64,
+    recent_requests: []store_mod.RequestRecord,
+    requests_by_provider: std.json.Value,
+    requests_by_model: std.json.Value,
+};
+
 pub const Server = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
     config: *const config_mod.Config,
     gateway: gateway_mod.Gateway,
-    logger: *logger_mod.Logger,
+    store: *store_mod.Store,
 
     pub fn run(self: *Server) !void {
         const address = try std.Io.net.IpAddress.parse(self.config.host, self.config.port);
@@ -99,23 +120,40 @@ pub const Server = struct {
         // so keep our own copy for routing and logging.
         const target = try arena.dupe(u8, request.head.target);
         const path = util.pathOf(target);
+        const started_iso = blk: {
+            var buffer: [32]u8 = undefined;
+            break :blk try arena.dupe(u8, util.nowIso(self.io, &buffer));
+        };
+        const request_id = util.newId(self.io, arena) catch "unknown";
+        var agent: []const u8 = "unknown";
         var outcome: gateway_mod.Outcome = .{ .status = 404 };
 
         defer {
-            const finished = std.Io.Timestamp.now(self.io, .awake);
-            const elapsed_ms = started.durationTo(finished).toMilliseconds();
-            var ts_buffer: [32]u8 = undefined;
-            self.logger.write(.{
-                .ts = util.nowIso(self.io, &ts_buffer),
-                .method = @tagName(request.head.method),
-                .path = target,
-                .model = outcome.model,
-                .provider = outcome.provider,
-                .status = outcome.status,
-                .duration_ms = elapsed_ms,
-                .bytes_in = outcome.bytes_in,
-                .stream = outcome.stream,
-            });
+            // Request logs mirror the Rust gateway: LLM traffic only, not
+            // dashboard/API calls.
+            if (isGatewayPath(path)) {
+                const finished = std.Io.Timestamp.now(self.io, .awake);
+                self.store.append(.{
+                    .id = request_id,
+                    .timestamp = started_iso,
+                    .agent = agent,
+                    .provider = outcome.provider,
+                    .model = outcome.model,
+                    .input_tokens = outcome.usage.input_tokens,
+                    .output_tokens = outcome.usage.output_tokens,
+                    .total_tokens = outcome.usage.totalTokens(),
+                    .cache_read_tokens = outcome.usage.cache_read_tokens,
+                    .cache_creation_tokens = outcome.usage.cache_creation_tokens,
+                    .latency_ms = started.durationTo(finished).toMilliseconds(),
+                    .status_code = @intCast(outcome.status),
+                    .error_message = outcome.error_message,
+                    .path = target,
+                    .stream = outcome.stream,
+                    .cost_usd = outcome.usage.cost_usd,
+                }) catch |err| {
+                    std.log.warn("failed to append request log: {t}", .{err});
+                };
+            }
         }
 
         if (request.head.method == .OPTIONS) {
@@ -140,6 +178,24 @@ pub const Server = struct {
             return;
         }
 
+        if (std.mem.startsWith(u8, path, "/api/")) {
+            if (std.mem.eql(u8, path, "/api/logs")) {
+                outcome.status = self.handleLogs(request, arena, target) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/usage/summary")) {
+                outcome.status = self.handleUsage(request, arena, target) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/dashboard/stats")) {
+                outcome.status = self.handleDashboard(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
+            outcome.status = 404;
+            util.respondError(request, .not_found, "not_found_error", "unknown API endpoint");
+            return;
+        }
+
         if (std.mem.eql(u8, path, "/v1/models") and
             (request.head.method == .GET or request.head.method == .HEAD))
         {
@@ -148,7 +204,11 @@ pub const Server = struct {
                 util.respondError(request, .unauthorized, "authentication_error", "invalid gateway key");
                 return;
             }
-            try self.respondModels(request, arena);
+            self.respondModels(request, arena) catch |err| {
+                std.log.warn("models response failed: {t}", .{err});
+                outcome.status = 500;
+                return;
+            };
             outcome.status = 200;
             return;
         }
@@ -175,6 +235,7 @@ pub const Server = struct {
                 util.respondError(request, .internal_server_error, "api_error", "out of memory");
                 return;
             };
+            agent = util.agentId(snap);
 
             const body = self.readBody(request, arena) catch |err| {
                 const status: std.http.Status = switch (err) {
@@ -182,6 +243,7 @@ pub const Server = struct {
                     else => .bad_request,
                 };
                 outcome.status = @intCast(@backingInt(status));
+                outcome.error_message = "failed to read request body";
                 util.respondError(request, status, "invalid_request_error", "failed to read request body");
                 return;
             };
@@ -241,7 +303,145 @@ pub const Server = struct {
         }, .{});
         try util.respondJson(request, .ok, body);
     }
+
+    fn handleLogs(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        target: []const u8,
+    ) !u16 {
+        if (request.head.method == .DELETE) {
+            const deleted = try self.store.clear();
+            const body = try std.fmt.allocPrint(arena, "{{\"deleted\":{d}}}", .{deleted});
+            try util.respondJson(request, .ok, body);
+            return 200;
+        }
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET or DELETE");
+            return 405;
+        }
+
+        const result = try self.store.query(arena, .{
+            .agent = try util.queryParam(arena, target, "agent"),
+            .provider = try util.queryParam(arena, target, "provider"),
+            .model = try util.queryParam(arena, target, "model"),
+            .status = try util.queryParam(arena, target, "status"),
+            .page = try intParam(arena, target, "page", 1),
+            .per_page = try intParam(arena, target, "per_page", 20),
+        });
+
+        const body = try std.json.Stringify.valueAlloc(arena, result, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleUsage(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        target: []const u8,
+    ) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+
+        const range_text = (try util.queryParam(arena, target, "range")) orelse "month";
+        const summary = try self.store.summary(arena, store_mod.Range.parse(range_text));
+
+        const out = UsageOut{
+            .total_requests = summary.total.requests,
+            .total_input_tokens = summary.total.input_tokens + summary.total.cache_read_tokens + summary.total.cache_creation_tokens,
+            .total_output_tokens = summary.total.output_tokens,
+            .total_cost_usd = summary.total.cost_usd,
+            .by_provider = try usageMapValue(arena, summary.by_provider),
+            .by_model = try usageMapValue(arena, summary.by_model),
+            .by_agent = try usageMapValue(arena, summary.by_agent),
+        };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleDashboard(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+    ) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+
+        const stats = try self.store.stats(arena);
+        const recent = try self.store.query(arena, .{ .per_page = 5 });
+
+        var active_providers: i64 = 0;
+        var active_models: i64 = 0;
+        for (self.config.providers) |provider| {
+            if (!provider.enabled) continue;
+            if (provider.api_key.len == 0 and !std.mem.eql(u8, provider.id, "provider-ollama")) continue;
+            active_providers += 1;
+            active_models += @intCast(provider.models.len);
+        }
+
+        const out = DashboardOut{
+            .total_requests = stats.total.requests,
+            .total_tokens = stats.total.totalTokens(),
+            .active_providers = active_providers,
+            .active_models = active_models,
+            .recent_requests = recent.data,
+            .requests_by_provider = try countMapValue(arena, stats.by_provider),
+            .requests_by_model = try countMapValue(arena, stats.by_model),
+        };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
 };
+
+fn statusAfterError(request: *std.http.Server.Request, status: u16) u16 {
+    util.respondError(request, util.statusFromCode(status), "api_error", "internal error");
+    return status;
+}
+
+fn intParam(
+    arena: std.mem.Allocator,
+    target: []const u8,
+    name: []const u8,
+    default: i64,
+) !i64 {
+    const value = (try util.queryParam(arena, target, name)) orelse return default;
+    if (value.len == 0) return default;
+    return std.fmt.parseInt(i64, value, 10) catch default;
+}
+
+fn usageMapValue(
+    arena: std.mem.Allocator,
+    views: []const store_mod.BucketView,
+) !std.json.Value {
+    var map: std.json.ObjectMap = .empty;
+    for (views) |view| {
+        var item: std.json.ObjectMap = .empty;
+        try item.put(arena, "requests", .{ .integer = view.agg.requests });
+        try item.put(arena, "input_tokens", .{ .integer = view.agg.input_tokens + view.agg.cache_read_tokens + view.agg.cache_creation_tokens });
+        try item.put(arena, "output_tokens", .{ .integer = view.agg.output_tokens });
+        try item.put(arena, "cost_usd", .{ .float = view.agg.cost_usd });
+        try map.put(arena, view.key, .{ .object = item });
+    }
+    return .{ .object = map };
+}
+
+fn countMapValue(
+    arena: std.mem.Allocator,
+    views: []const store_mod.BucketView,
+) !std.json.Value {
+    var map: std.json.ObjectMap = .empty;
+    for (views) |view| {
+        try map.put(arena, view.key, .{ .integer = view.agg.requests });
+    }
+    return .{ .object = map };
+}
 
 fn appendModel(
     arena: std.mem.Allocator,

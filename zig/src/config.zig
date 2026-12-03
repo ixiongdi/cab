@@ -52,8 +52,10 @@ pub const Config = struct {
     port: u16 = 3125,
     /// When empty, auth is disabled (local development only).
     gateway_key: []const u8 = "",
-    /// Directory for request logs. Empty means "next to the config file".
+    /// Directory for request logs. Empty means `~/.cabz/logs`.
     log_dir: []const u8 = "",
+    /// Delete daily JSONL files older than this many days (0 = keep forever).
+    log_retention_days: u32 = 30,
     max_body_bytes: usize = 100 * 1024 * 1024,
     providers: []const Provider = &.{},
     routes: []const Route = &.{},
@@ -163,6 +165,7 @@ test "parse full config with routes and unknown fields" {
         \\  "port": 4000,
         \\  "gateway_key": "secret",
         \\  "max_body_bytes": 1234,
+        \\  "log_retention_days": 7,
         \\  "future_field": {"ignored": true},
         \\  "providers": [{
         \\    "id": "up",
@@ -182,6 +185,7 @@ test "parse full config with routes and unknown fields" {
     try testing.expectEqual(@as(u16, 4000), config.port);
     try testing.expectEqualStrings("secret", config.gateway_key);
     try testing.expectEqual(@as(usize, 1234), config.max_body_bytes);
+    try testing.expectEqual(@as(u32, 7), config.log_retention_days);
     try testing.expectEqual(ProviderKind.openai, config.providers[0].kind);
     try testing.expectEqual(Auth.bearer, config.providers[0].auth);
     try testing.expectEqualStrings("gpt-4o", config.providers[0].models[0]);

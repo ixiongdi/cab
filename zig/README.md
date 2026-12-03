@@ -1,6 +1,6 @@
 # cabz — 纯 Zig CAB 网关（重写分支 MVP）
 
-`zig-rewrite` 分支的第一个可运行里程碑：**纯 Zig 0.17.1、零第三方依赖**的 CAB 网关。
+`zig-rewrite` 分支的可运行 MVP：**纯 Zig 0.17.1、零第三方依赖**的 CAB 网关。
 只用标准库：`std.http.Server` / `std.http.Client` / `std.json` / `std.crypto` / `std.Io` / `std.Thread`。
 `build.zig.zon` 的 `dependencies` 为空，不链接 libc，不引入 C 文件。
 
@@ -11,12 +11,14 @@
 - `zig build` / `zig build test` 通过；
 - 通过本机 Anthropic 兼容上游（3425）转发非流式与 SSE 流式请求；
 - **真实 Claude Code 无头模式**经 cabz（3125）输出 `CAB ok`；
-- 请求日志写入 `~/.cabz/logs/requests.jsonl`。
+- 请求按天写入 `~/.cabz/logs/YYYY-MM-DD.jsonl`，启动时回放重建内存聚合；
+- `/api/logs`、`/api/usage/summary`、`/api/dashboard/stats` 返回真实 token 统计。
 
 验证记录（节选）：
 
 ```text
-POST /v1/messages?beta=true  model=opencode-go/deepseek-v4.1-flash[1m]  status=200  stream=true  bytes_in=65733
+POST /v1/messages?beta=true  agent=claude-code  status=200  stream=true
+input_tokens=98  cache_read_tokens=16128  output_tokens=5  total_tokens=16231
 ```
 
 ## 已实现
@@ -34,7 +36,11 @@ POST /v1/messages?beta=true  model=opencode-go/deepseek-v4.1-flash[1m]  status=2
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
-| JSONL 请求日志（互斥写） | ✅ |
+| 按天 JSONL 请求日志 + 启动回放 + 保留天数 | ✅ |
+| `/api/logs`（过滤/分页/清空） | ✅ |
+| `/api/usage/summary`（day/week/month/all） | ✅ |
+| `/api/dashboard/stats` | ✅ |
+| token 用量提取（Anthropic / OpenAI JSON + SSE） | ✅ |
 | `--init` / `--config` / `--host` / `--port` / `--version` | ✅ |
 
 ## 构建与运行
@@ -64,6 +70,7 @@ zig build test
   "port": 3125,
   "gateway_key": "本地网关密钥",
   "log_dir": "",
+  "log_retention_days": 30,
   "max_body_bytes": 104857600,
   "providers": [
     {
@@ -89,7 +96,18 @@ zig build test
 - `host` 目前必须是 IP 字面量（如 `127.0.0.1`），不支持主机名解析。
 - 客户端请求 `model: "auto"`、`"cab/auto"`、`"*/auto"` 时走 `routes` 里的 `auto`；
   显式模型按 route 名 → provider 模型 → `provider-id/model` 前缀 → 单 provider 直通依次匹配。
-- 网关认证对 `/v1/*` 生效；`/health` 不鉴权。
+- 网关认证对 `/v1/*` 生效；`/health` 与管理 API 不鉴权（仅监听本机）。
+- `log_retention_days`：启动/换日时删除更早的每日日志文件；`0` 表示永久保留。
+
+## 管理 API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/logs?page=&per_page=&agent=&provider=&model=&status=` | 分页请求日志（最新在前） |
+| DELETE | `/api/logs` | 清空日志文件与聚合 |
+| GET | `/api/usage/summary?range=day\|week\|month\|all` | token/成本汇总，按 provider/model/agent 分组 |
+| GET | `/api/dashboard/stats` | 总请求/总 token/活跃 provider/model/最近 5 条 |
+| GET | `/health`、`/api/health` | 健康检查 |
 
 ## Claude Code 无头验证
 
@@ -111,9 +129,10 @@ zig/
 ├── src/
 │   ├── main.zig           # CLI、配置加载、进程装配
 │   ├── config.zig         # Config/Provider/Route + 校验
-│   ├── server.zig         # accept、连接线程、路由、鉴权、/v1/models
+│   ├── server.zig         # accept、路由、鉴权、/v1/models、管理 API
 │   ├── gateway.zig        # 模型选择、请求重写、上游代理、SSE 转发
-│   ├── logger.zig         # JSONL 请求日志
+│   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
+│   ├── usage.zig          # JSON/SSE token 与成本提取
 │   └── util.zig           # 路径/头/状态码/ISO8601/常量时间比较
 └── scripts/test-cc.ps1    # 真实 Claude Code 冒烟测试
 ```
@@ -128,11 +147,15 @@ zig/
 3. **每请求 arena**：body、JSON、header、URL 统一在请求结束时释放；SSE 期间持有到流结束。
 4. **`accept-encoding: identity`**：避免上游 gzip 后我们转发未解压字节。
 5. **Windows 并发模型**：`std.Io.Threaded`，每条 SSE 连接占一个线程；本机网关场景足够。
+6. **文件存储**：每日 JSONL 是唯一事实来源；启动时回放重建聚合，没有快照文件。
+   只有 `/v1/messages`、`/v1/chat/completions`、`/v1/responses` 会写请求日志。
+7. **用量提取**：非流式解析响应 JSON；流式逐行解析 `data:` 事件中的 `usage`，
+   按字段取最大值合并（Anthropic 的 `message_start` + `message_delta`、OpenAI 末尾 usage）。
 
 ## 尚未实现（按优先级）
 
-1. **持久化**：当前是 JSON 配置 + JSONL 日志，不兼容 SQLite `cab.db`。零依赖路线要么实现
-   纯 Zig 存储（追加日志 + 快照），要么明确接受 vendored `sqlite3.c`（这就不再是“纯 Zig”）。
+1. **SQLite 兼容/迁移**：当前文件存储不读 `cab.db`；迁移旧数据需要一次性导出脚本。
+   日志量很大时可加聚合快照/压缩，避免启动回放变慢。
 2. **跨协议转换**：Anthropic ↔ OpenAI Chat ↔ Responses（旧网关约 12.9k 行的核心）。
 3. **路由策略**：fallback、429/重试/退避、provider 健康、quota、cache affinity、请求整形。
 4. **管理 API 与前端**：`/api/providers`、`/api/routes`、dashboard、静态 UI。

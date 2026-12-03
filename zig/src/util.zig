@@ -30,6 +30,8 @@ pub fn headerValue(req: *const std.http.Server.Request, name: []const u8) ?[]con
 /// head buffer.
 pub const HeaderSnapshot = struct {
     user_agent: ?[]const u8 = null,
+    cab_agent: ?[]const u8 = null,
+    originator: ?[]const u8 = null,
     anthropic_version: ?[]const u8 = null,
     anthropic_beta: ?[]const u8 = null,
     openai_beta: ?[]const u8 = null,
@@ -44,6 +46,10 @@ pub fn snapshotHeaders(
     while (it.next()) |header| {
         if (std.ascii.eqlIgnoreCase(header.name, "user-agent")) {
             snapshot.user_agent = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "x-cab-agent")) {
+            snapshot.cab_agent = try allocator.dupe(u8, header.value);
+        } else if (std.ascii.eqlIgnoreCase(header.name, "originator")) {
+            snapshot.originator = try allocator.dupe(u8, header.value);
         } else if (std.ascii.eqlIgnoreCase(header.name, "anthropic-version")) {
             snapshot.anthropic_version = try allocator.dupe(u8, header.value);
         } else if (std.ascii.eqlIgnoreCase(header.name, "anthropic-beta")) {
@@ -53,6 +59,102 @@ pub fn snapshotHeaders(
         }
     }
     return snapshot;
+}
+
+/// Map agent identification headers to the same ids the Rust gateway uses.
+pub fn agentId(snapshot: HeaderSnapshot) []const u8 {
+    if (snapshot.cab_agent) |value| {
+        const agent = std.mem.trim(u8, value, " \t");
+        if (std.ascii.eqlIgnoreCase(agent, "claude")) return "claude-code";
+        if (std.ascii.eqlIgnoreCase(agent, "claude-code")) return "claude-code";
+        if (std.ascii.eqlIgnoreCase(agent, "codex")) return "codex";
+        if (std.ascii.eqlIgnoreCase(agent, "opencode")) return "opencode";
+        if (std.ascii.eqlIgnoreCase(agent, "grok") or std.ascii.eqlIgnoreCase(agent, "grokbuild")) return "grok-build";
+        if (std.ascii.eqlIgnoreCase(agent, "cursor")) return "cursor";
+        if (std.ascii.eqlIgnoreCase(agent, "copilot")) return "copilot";
+        if (std.ascii.eqlIgnoreCase(agent, "aider")) return "aider";
+    }
+    if (snapshot.originator) |value| {
+        if (containsIgnoreCase(value, "codex")) return "codex";
+    }
+    if (snapshot.user_agent) |value| {
+        if (containsIgnoreCase(value, "grokbuild") or containsIgnoreCase(value, "grok-build")) return "grok-build";
+        if (containsIgnoreCase(value, "opencode/") or std.mem.startsWith(u8, value, "opencode")) return "opencode";
+        if (containsIgnoreCase(value, "codex")) return "codex";
+        if (containsIgnoreCase(value, "claude")) return "claude-code";
+        if (containsIgnoreCase(value, "cursor")) return "cursor";
+        if (containsIgnoreCase(value, "copilot")) return "copilot";
+        if (containsIgnoreCase(value, "aider")) return "aider";
+    }
+    return "unknown";
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    var index: usize = 0;
+    while (index + needle.len <= haystack.len) : (index += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[index .. index + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Percent-decode a query value (`+` becomes space).
+pub fn percentDecode(arena: std.mem.Allocator, input: []const u8) ![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    var index: usize = 0;
+    while (index < input.len) {
+        const c = input[index];
+        if (c == '%' and index + 2 < input.len) {
+            const value = std.fmt.parseInt(u8, input[index + 1 .. index + 3], 16) catch {
+                try out.append(arena, c);
+                index += 1;
+                continue;
+            };
+            try out.append(arena, value);
+            index += 3;
+        } else if (c == '+') {
+            try out.append(arena, ' ');
+            index += 1;
+        } else {
+            try out.append(arena, c);
+            index += 1;
+        }
+    }
+    return out.items;
+}
+
+pub fn queryParam(
+    arena: std.mem.Allocator,
+    target: []const u8,
+    name: []const u8,
+) !?[]const u8 {
+    const raw = queryOf(target);
+    if (raw.len <= 1) return null;
+    var pairs = std.mem.splitScalar(u8, raw[1..], '&');
+    while (pairs.next()) |pair| {
+        const equals = std.mem.findScalar(u8, pair, '=') orelse pair.len;
+        const key = pair[0..equals];
+        if (!std.mem.eql(u8, key, name)) continue;
+        if (equals == pair.len) return "";
+        return try percentDecode(arena, pair[equals + 1 ..]);
+    }
+    return null;
+}
+
+pub fn newId(io: std.Io, arena: std.mem.Allocator) ![]const u8 {
+    var bytes: [16]u8 = undefined;
+    io.random(&bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = std.fmt.bytesToHex(bytes, .lower);
+    return std.fmt.allocPrint(arena, "{s}-{s}-{s}-{s}-{s}", .{
+        hex[0..8],
+        hex[8..12],
+        hex[12..16],
+        hex[16..20],
+        hex[20..32],
+    });
 }
 
 test "header snapshot" {
@@ -172,6 +274,33 @@ test "constant time equality" {
     try std.testing.expect(eqlConstantTime("secret", "secret"));
     try std.testing.expect(!eqlConstantTime("secret", "secreu"));
     try std.testing.expect(!eqlConstantTime("secret", "secret2"));
+}
+
+test "query params and percent decoding" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const target = "/api/logs?provider=p%31&model=m+1&empty=";
+    try std.testing.expectEqualStrings("p1", (try queryParam(arena, target, "provider")).?);
+    try std.testing.expectEqualStrings("m 1", (try queryParam(arena, target, "model")).?);
+    try std.testing.expectEqualStrings("", (try queryParam(arena, target, "empty")).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), try queryParam(arena, target, "missing"));
+}
+
+test "agent id mapping" {
+    try std.testing.expectEqualStrings("claude-code", agentId(.{ .cab_agent = "Claude" }));
+    try std.testing.expectEqualStrings("codex", agentId(.{ .originator = "codex_cli" }));
+    try std.testing.expectEqualStrings("opencode", agentId(.{ .user_agent = "opencode/1.2" }));
+    try std.testing.expectEqualStrings("unknown", agentId(.{}));
+}
+
+test "uuid shape" {
+    const id = try newId(std.testing.io, std.testing.allocator);
+    defer std.testing.allocator.free(id);
+    try std.testing.expectEqual(@as(usize, 36), id.len);
+    try std.testing.expectEqual(@as(u8, '4'), id[14]);
+    try std.testing.expectEqual(@as(u8, '-'), id[8]);
 }
 
 test "iso timestamp" {

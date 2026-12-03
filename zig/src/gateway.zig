@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const config_mod = @import("config.zig");
+const usage_mod = @import("usage.zig");
 const util = @import("util.zig");
 
 const Config = config_mod.Config;
@@ -22,6 +23,8 @@ pub const Outcome = struct {
     model: []const u8 = "",
     stream: bool = false,
     bytes_in: usize = 0,
+    error_message: ?[]const u8 = null,
+    usage: usage_mod.Usage = .{},
 };
 
 pub const SelectError = error{
@@ -61,7 +64,7 @@ pub const Gateway = struct {
             .parse_numbers = false,
         }) catch {
             util.respondError(req, .bad_request, "invalid_request_error", "request body must be a JSON object");
-            return .{ .status = 400, .bytes_in = body.len };
+            return .{ .status = 400, .bytes_in = body.len, .error_message = "request body must be a JSON object" };
         };
         defer parsed.deinit();
 
@@ -89,7 +92,7 @@ pub const Gateway = struct {
                 error.ModelNotFound => "no provider or route matches the requested model",
             };
             util.respondError(req, .not_found, "model_not_found", message);
-            return .{ .status = 404, .bytes_in = body.len };
+            return .{ .status = 404, .bytes_in = body.len, .error_message = message };
         };
 
         if (!protocolMatches(selection.provider.kind, path)) {
@@ -137,21 +140,21 @@ pub const Gateway = struct {
         }) catch |err| {
             std.log.warn("upstream connect failed: {t}", .{err});
             util.respondError(req, .bad_gateway, "api_error", "failed to reach upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
+            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "failed to reach upstream provider" };
         };
         defer upstream_req.deinit();
 
         upstream_req.sendBodyComplete(@constCast(upstream_body)) catch |err| {
             std.log.warn("upstream send failed: {t}", .{err});
             util.respondError(req, .bad_gateway, "api_error", "failed to send request to upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
+            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "failed to send request to upstream provider" };
         };
 
         var head_buffer: [16 * 1024]u8 = undefined;
         var response = upstream_req.receiveHead(&head_buffer) catch |err| {
             std.log.warn("upstream response failed: {t}", .{err});
             util.respondError(req, .bad_gateway, "api_error", "invalid response from upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
+            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "invalid response from upstream provider" };
         };
 
         const status_code: u16 = @intCast(@backingInt(response.head.status));
@@ -160,7 +163,7 @@ pub const Gateway = struct {
             if (is_stream) "text/event-stream" else "application/json";
 
         if (is_stream or std.mem.startsWith(u8, content_type, "text/event-stream")) {
-            return self.streamUpstream(req, &response, status, content_type, selection, is_stream, body.len);
+            return self.streamUpstream(req, &response, status, content_type, selection, is_stream, body.len, arena);
         }
 
         const upstream_response_body = blk: {
@@ -173,6 +176,8 @@ pub const Gateway = struct {
             };
         };
 
+        const used = usage_mod.fromJson(arena, upstream_response_body);
+
         var header_storage: [4]std.http.Header = undefined;
         header_storage[0] = .{ .name = "content-type", .value = content_type };
         header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
@@ -184,9 +189,9 @@ pub const Gateway = struct {
             .extra_headers = &header_storage,
         }) catch |err| {
             std.log.debug("downstream write failed: {t}", .{err});
-            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len };
+            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len, .usage = used };
         };
-        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len };
+        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len, .usage = used };
     }
 
     fn streamUpstream(
@@ -198,6 +203,7 @@ pub const Gateway = struct {
         selection: Selection,
         is_stream: bool,
         bytes_in: usize,
+        arena: std.mem.Allocator,
     ) Outcome {
         _ = self;
 
@@ -224,6 +230,7 @@ pub const Gateway = struct {
         var transfer_buffer: [16 * 1024]u8 = undefined;
         const reader = response.reader(&transfer_buffer);
         var chunk: [16 * 1024]u8 = undefined;
+        var usage_parser: usage_mod.StreamParser = .{};
 
         while (true) {
             const n = reader.readSliceShort(&chunk) catch |err| {
@@ -232,17 +239,18 @@ pub const Gateway = struct {
             };
             if (n == 0) break;
 
+            usage_parser.feed(arena, chunk[0..n]);
             body_writer.writer.writeAll(chunk[0..n]) catch {
                 // Downstream went away; stop pulling from upstream.
-                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
             };
             body_writer.flush() catch {
-                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
             };
         }
 
         body_writer.end() catch {};
-        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
     }
 };
 

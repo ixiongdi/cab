@@ -8,8 +8,8 @@
 const std = @import("std");
 const config_mod = @import("config.zig");
 const gateway_mod = @import("gateway.zig");
-const logger_mod = @import("logger.zig");
 const server_mod = @import("server.zig");
+const store_mod = @import("store.zig");
 
 const version = server_mod.version;
 
@@ -19,6 +19,7 @@ const example_config =
     \\  "port": 3125,
     \\  "gateway_key": "",
     \\  "log_dir": "",
+    \\  "log_retention_days": 30,
     \\  "providers": [
     \\    {
     \\      "id": "anthropic",
@@ -96,8 +97,13 @@ pub fn main(init: std.process.Init) !void {
     else
         try defaultLogDir(arena, init);
 
-    var logger = logger_mod.Logger.init(io, allocator, log_dir);
-    defer logger.deinit();
+    const log_dir_handle = try std.Io.Dir.cwd().createDirPathOpen(io, log_dir, .{
+        .open_options = .{ .iterate = true },
+    });
+    defer log_dir_handle.close(io);
+
+    const store = try store_mod.Store.open(io, allocator, log_dir_handle, config.log_retention_days);
+    defer store.deinit();
 
     var client: std.http.Client = .{
         .allocator = allocator,
@@ -113,7 +119,7 @@ pub fn main(init: std.process.Init) !void {
         .allocator = allocator,
         .config = config,
         .gateway = gateway_mod.Gateway.init(allocator, config, &client),
-        .logger = &logger,
+        .store = store,
     };
     try server.run();
 }
@@ -170,7 +176,8 @@ fn usageError(message: []const u8) error{InvalidArguments} {
 test {
     _ = @import("config.zig");
     _ = @import("gateway.zig");
-    _ = @import("logger.zig");
     _ = @import("server.zig");
+    _ = @import("store.zig");
+    _ = @import("usage.zig");
     _ = @import("util.zig");
 }
