@@ -17,8 +17,8 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 
 | Magpie area | Go source | Zig status |
 | --- | --- | --- |
-| providers.json reader | `internal/provider/provider.go` | partial: providers, first key, one endpoint |
-| providers / keys / accounts | `internal/provider/keys.go`, `account.go` | first key only; multi-key/account pending |
+| providers.json reader | `internal/provider/provider.go` | providers, multi-endpoint, multi-key, groups, baseAPI |
+| providers / keys / accounts | `internal/provider/keys.go`, `account.go` | keys parsed; attempt-based rotation; per-key health/accounts pending |
 | groups | `internal/provider/group.go` | core: members, nesting, manual/ordered; weights/off/match pending |
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
@@ -39,9 +39,9 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 
 ## Next
 
-1. Multi-endpoint providers: keep `chat` / `responses` / `anthropic` /
-   `gemini` URLs and choose by model/client API (Magpie `Provider.Base`).
-2. Multi-key / account selection and rotation (`keys.go`, `routes/`).
+1. Per-key health and protocol filtering are partial; key rotation is by
+   attempt index, not Magpie's routing modes (smart/rotate/use/weight/drain).
+2. Gemini endpoint selection and native Gemini protocol.
 3. Full group fields: `match`, `off`, `weights`, `routing`, `sink`,
    `firstToken`, `patience`.
 4. Persist providers/groups atomically; hot reload; CRUD API.

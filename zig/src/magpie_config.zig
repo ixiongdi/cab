@@ -87,7 +87,14 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
             .name = try allocator.dupe(u8, if (provider.name.len > 0) provider.name else provider.id),
             .kind = endpoint.kind,
             .base_url = try allocator.dupe(u8, endpoint.url),
+            .endpoints = .{
+                .anthropic = try allocator.dupe(u8, provider.anthropic),
+                .chat = try allocator.dupe(u8, provider.chat),
+                .responses = try allocator.dupe(u8, provider.responses),
+                .gemini = try allocator.dupe(u8, provider.gemini),
+            },
             .api_key = try allocator.dupe(u8, api_key),
+            .keys = try mapKeys(allocator, provider.keys),
             .auth = .bearer,
             .models = try dupeList(allocator, provider.models),
             .enabled = true,
@@ -179,6 +186,20 @@ fn firstKey(provider: Provider) ?[]const u8 {
         if (!key.off and key.key.len > 0) return key.key;
     }
     return null;
+}
+
+fn mapKeys(allocator: std.mem.Allocator, keys: []const Key) ![]const config_mod.Key {
+    var list = std.ArrayList(config_mod.Key).empty;
+    for (keys) |key| {
+        try list.append(allocator, .{
+            .name = try allocator.dupe(u8, key.name),
+            .key = try allocator.dupe(u8, key.key),
+            .off = key.off,
+            .protocol = try allocator.dupe(u8, key.protocol),
+            .weight = key.weight,
+        });
+    }
+    return list.items;
 }
 
 fn dupeList(allocator: std.mem.Allocator, values: []const []const u8) ![]const []const u8 {

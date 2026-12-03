@@ -36,14 +36,23 @@ const UsageOut = struct {
     by_agent: std.json.Value,
 };
 
+const KeyView = struct {
+    name: []const u8,
+    off: bool,
+    protocol: []const u8,
+    weight: u32,
+};
+
 const ProviderView = struct {
     id: []const u8,
     name: []const u8,
     kind: config_mod.ProviderKind,
     base_url: []const u8,
+    endpoints: config_mod.Endpoints,
     auth: config_mod.Auth,
     enabled: bool,
     models: []const []const u8,
+    keys: []const KeyView,
 };
 
 const GroupView = struct {
@@ -373,7 +382,7 @@ pub const Server = struct {
         }
         var providers = std.ArrayList(ProviderView).empty;
         for (self.config.providers) |provider| {
-            try providers.append(arena, providerView(provider));
+            try providers.append(arena, try providerView(arena, provider));
         }
         const out = struct { providers: []const ProviderView }{ .providers = providers.items };
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
@@ -395,7 +404,7 @@ pub const Server = struct {
             util.respondError(request, .not_found, "not_found_error", "provider not found");
             return 404;
         };
-        const out = providerView(provider.*);
+        const out = try providerView(arena, provider.*);
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
         try util.respondJson(request, .ok, body);
         return 200;
@@ -572,15 +581,26 @@ pub const Server = struct {
     }
 };
 
-fn providerView(provider: config_mod.Provider) ProviderView {
+fn providerView(arena: std.mem.Allocator, provider: config_mod.Provider) !ProviderView {
+    var keys = std.ArrayList(KeyView).empty;
+    for (provider.keys) |key| {
+        try keys.append(arena, .{
+            .name = key.name,
+            .off = key.off,
+            .protocol = key.protocol,
+            .weight = key.weight,
+        });
+    }
     return .{
         .id = provider.id,
         .name = if (provider.name.len > 0) provider.name else provider.id,
         .kind = provider.kind,
         .base_url = provider.base_url,
+        .endpoints = provider.endpoints,
         .auth = provider.auth,
         .enabled = provider.enabled,
         .models = provider.models,
+        .keys = keys.items,
     };
 }
 

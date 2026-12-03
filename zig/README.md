@@ -61,6 +61,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | SSE 流式转发（上游 → 下游，边读边写） | ✅ |
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
+| 供应商多 endpoint / 多 key 轮换 | ✅ 基础轮换 |
 | 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
@@ -96,7 +97,8 @@ zig build test
 ## 配置
 
 默认路径 `~/.cabz/config.json`；也可以用 `--magpie PATH` 直接读取 Magpie 的
-`~/.config/magpie/providers.json`（当前只取第一个可用 endpoint 和第一个 on key）。字段：
+`~/.config/magpie/providers.json`（保留 chat/responses/anthropic 多 endpoint 与多 key；
+Gemini endpoint 暂不参与选路）。字段：
 
 ```json
 {
@@ -142,7 +144,10 @@ zig build test
 }
 ```
 
-- `kind`：`anthropic` | `openai` | `openai_responses`。
+- `kind`：`anthropic` | `openai` | `openai_responses`；兼容旧配置。
+- `endpoints`：`anthropic` / `chat` / `responses` / `gemini` 各自 base URL；存在时优先于 `kind` + `base_url`。
+- `keys`：Magpie 多 key 列表（不暴露 key 值给管理 API）；请求按尝试次数轮换。
+- `auth`：`auto`（按上游协议选 `x-api-key`/Bearer）| `x_api_key` | `bearer`。
 - `auth`：`auto`（Anthropic 用 `x-api-key`，OpenAI 用 Bearer）| `x_api_key` | `bearer`。
 - `base_url`：写 `https://host` 或 `https://host/v1` 均可，拼接时会去重 `/v1`。
 - `host` 目前必须是 IP 字面量（如 `127.0.0.1`），不支持主机名解析。

@@ -159,11 +159,18 @@ pub const Gateway = struct {
                 std.Io.sleep(self.io, .fromMilliseconds(delay), .awake) catch {};
             }
 
-            const upstream_protocol = protocolForKind(candidate.provider.kind);
-            const result: Attempt = if (client_protocol == null or client_protocol.? == upstream_protocol)
-                attemptSame(self, req, parsed_value, requested_model, candidate, path, body, is_stream, headers, arena)
+            const client = client_protocol orelse protocolForKind(candidate.provider.kind);
+            const upstream_protocol = upstreamProtocol(candidate.provider, client) orelse {
+                last_status = 501;
+                last_message = "provider has no supported endpoint";
+                self.health.recordFailure(candidate.provider.id, 0);
+                continue;
+            };
+            const key = selectKey(candidate.provider, upstream_protocol, attempt);
+            const result: Attempt = if (client == upstream_protocol)
+                attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, arena)
             else
-                attemptTranslated(self, req, parsed_value, candidate, client_protocol.?, upstream_protocol, is_stream, body.len, headers, arena);
+                attemptTranslated(self, req, parsed_value, candidate, client, upstream_protocol, is_stream, body.len, headers, key, arena);
 
             switch (result) {
                 .done => |outcome| {
@@ -309,10 +316,12 @@ fn attemptSame(
     root: std.json.Value,
     requested_model: []const u8,
     selection: Selection,
+    upstream_protocol: ir.Protocol,
     path: []const u8,
     body: []const u8,
     is_stream: bool,
     headers: util.HeaderSnapshot,
+    key: []const u8,
     arena: std.mem.Allocator,
 ) Attempt {
     var upstream_body = body;
@@ -323,11 +332,11 @@ fn attemptSame(
         };
     }
 
-    const upstream_url = joinUrl(arena, selection.provider.base_url, path) catch {
+    const upstream_url = joinUrl(arena, baseFor(selection.provider, upstream_protocol), path) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
     };
-    const upstream_headers = buildHeaders(arena, headers, selection.provider) catch {
+    const upstream_headers = buildHeaders(arena, headers, selection.provider, upstream_protocol, key) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
     };
@@ -368,7 +377,7 @@ fn attemptSame(
         if (retryableStatus(status_code)) {
             return .{ .retry = .{ .status = status_code, .message = message, .retry_after_ms = retry_after } };
         }
-        respondClientError(req, protocolForKind(selection.provider.kind), status_code, message, arena);
+        respondClientError(req, protocolForPath(path) orelse upstream_protocol, status_code, message, arena);
         return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = message } };
     }
 
@@ -410,10 +419,11 @@ fn attemptTranslated(
     is_stream: bool,
     bytes_in: usize,
     headers: util.HeaderSnapshot,
+    key: []const u8,
     arena: std.mem.Allocator,
 ) Attempt {
     var retry: ?RetryInfo = null;
-    const outcome = translate(gateway, req, root, selection, client_protocol, upstream_protocol, is_stream, bytes_in, headers, arena, &retry);
+    const outcome = translate(gateway, req, root, selection, client_protocol, upstream_protocol, is_stream, bytes_in, headers, key, arena, &retry);
     if (retry) |info| return .{ .retry = info };
     return .{ .done = outcome };
 }
@@ -431,6 +441,53 @@ fn protocolForKind(kind: config_mod.ProviderKind) ir.Protocol {
         .openai => .chat,
         .openai_responses => .responses,
     };
+}
+
+/// The protocol cabz will speak to this provider. Prefer the client's own
+/// protocol when the provider has its URL; otherwise translate to the first
+/// endpoint it does have.
+fn upstreamProtocol(provider: *const Provider, client: ir.Protocol) ?ir.Protocol {
+    if (endpointFor(provider, client).len > 0) return client;
+    if (provider.endpoints.chat.len > 0) return .chat;
+    if (provider.endpoints.responses.len > 0) return .responses;
+    if (provider.endpoints.anthropic.len > 0) return .anthropic;
+    if (provider.base_url.len > 0) return protocolForKind(provider.kind);
+    return null;
+}
+
+fn endpointFor(provider: *const Provider, protocol: ir.Protocol) []const u8 {
+    return switch (protocol) {
+        .anthropic => provider.endpoints.anthropic,
+        .chat => provider.endpoints.chat,
+        .responses => provider.endpoints.responses,
+    };
+}
+
+fn baseFor(provider: *const Provider, protocol: ir.Protocol) []const u8 {
+    const endpoint = endpointFor(provider, protocol);
+    return if (endpoint.len > 0) endpoint else provider.base_url;
+}
+
+fn keySuitable(key: config_mod.Key, protocol: ir.Protocol) bool {
+    if (key.off or key.key.len == 0) return false;
+    if (key.protocol.len == 0) return true;
+    return std.mem.eql(u8, key.protocol, @tagName(protocol));
+}
+
+fn selectKey(provider: *const Provider, protocol: ir.Protocol, attempt: u32) []const u8 {
+    var count: u32 = 0;
+    for (provider.keys) |key| if (keySuitable(key, protocol)) {
+        count += 1;
+    };
+    if (count > 0) {
+        var wanted = attempt % count;
+        for (provider.keys) |key| {
+            if (!keySuitable(key, protocol)) continue;
+            if (wanted == 0) return key.key;
+            wanted -= 1;
+        }
+    }
+    return provider.api_key;
 }
 
 fn translatable(client: ir.Protocol, upstream: ir.Protocol) bool {
@@ -500,6 +557,7 @@ fn translate(
     is_stream: bool,
     bytes_in: usize,
     headers: util.HeaderSnapshot,
+    key: []const u8,
     arena: std.mem.Allocator,
     retry_out: *?RetryInfo,
 ) Outcome {
@@ -543,11 +601,11 @@ fn translate(
         .anthropic => "/v1/messages",
         .responses => "/v1/responses",
     };
-    const upstream_url = joinUrl(arena, selection.provider.base_url, upstream_path) catch {
+    const upstream_url = joinUrl(arena, baseFor(selection.provider, upstream_protocol), upstream_path) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
     };
-    const upstream_headers = buildHeaders(arena, headers, selection.provider) catch {
+    const upstream_headers = buildHeaders(arena, headers, selection.provider, upstream_protocol, key) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
     };
@@ -739,6 +797,8 @@ fn buildHeaders(
     arena: std.mem.Allocator,
     snapshot: util.HeaderSnapshot,
     provider: *const Provider,
+    protocol: ir.Protocol,
+    key: []const u8,
 ) ![]std.http.Header {
     var headers = std.ArrayList(std.http.Header).empty;
     errdefer headers.deinit(arena);
@@ -765,20 +825,22 @@ fn buildHeaders(
         try headers.append(arena, .{ .name = "openai-beta", .value = value });
     }
 
-    const auth_mode = switch (provider.auth) {
-        .auto => if (provider.kind == .anthropic) config_mod.Auth.x_api_key else config_mod.Auth.bearer,
-        else => provider.auth,
-    };
-    switch (auth_mode) {
-        .x_api_key => try headers.append(arena, .{
-            .name = "x-api-key",
-            .value = provider.api_key,
-        }),
-        .bearer => {
-            const value = try std.fmt.allocPrint(arena, "Bearer {s}", .{provider.api_key});
-            try headers.append(arena, .{ .name = "authorization", .value = value });
-        },
-        .auto => unreachable,
+    if (key.len > 0) {
+        const auth_mode = switch (provider.auth) {
+            .auto => if (protocol == .anthropic) config_mod.Auth.x_api_key else config_mod.Auth.bearer,
+            else => provider.auth,
+        };
+        switch (auth_mode) {
+            .x_api_key => try headers.append(arena, .{
+                .name = "x-api-key",
+                .value = key,
+            }),
+            .bearer => {
+                const value = try std.fmt.allocPrint(arena, "Bearer {s}", .{key});
+                try headers.append(arena, .{ .name = "authorization", .value = value });
+            },
+            .auto => unreachable,
+        }
     }
 
     for (provider.headers) |header| {

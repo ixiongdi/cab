@@ -26,12 +26,33 @@ pub const Header = struct {
     value: []const u8,
 };
 
+pub const Endpoints = struct {
+    anthropic: []const u8 = "",
+    chat: []const u8 = "",
+    responses: []const u8 = "",
+    gemini: []const u8 = "",
+};
+
+pub const Key = struct {
+    name: []const u8 = "",
+    key: []const u8 = "",
+    off: bool = false,
+    protocol: []const u8 = "",
+    weight: u32 = 0,
+};
+
 pub const Provider = struct {
     id: []const u8 = "",
     name: []const u8 = "",
     kind: ProviderKind = .anthropic,
     base_url: []const u8 = "",
+    /// Per-protocol bases, as Magpie's providers.json keeps them. Empty
+    /// entries fall back to `base_url`/`kind`.
+    endpoints: Endpoints = .{},
     api_key: []const u8 = "",
+    /// Magpie keys/accounts. `api_key` is the first on key for code that
+    /// still reads the single-key shape.
+    keys: []const Key = &.{},
     auth: Auth = .auto,
     models: []const []const u8 = &.{},
     /// Extra upstream headers, e.g. anthropic-beta.
@@ -153,8 +174,25 @@ fn validate(config: *const Config) !void {
 
     for (config.providers, 0..) |provider, index| {
         if (provider.id.len == 0) return error.InvalidJson;
-        if (!std.mem.startsWith(u8, provider.base_url, "http://") and
+        if (provider.base_url.len > 0 and
+            !std.mem.startsWith(u8, provider.base_url, "http://") and
             !std.mem.startsWith(u8, provider.base_url, "https://"))
+        {
+            return error.InvalidJson;
+        }
+        inline for (.{ provider.endpoints.anthropic, provider.endpoints.chat, provider.endpoints.responses, provider.endpoints.gemini }) |url| {
+            if (url.len > 0 and
+                !std.mem.startsWith(u8, url, "http://") and
+                !std.mem.startsWith(u8, url, "https://"))
+            {
+                return error.InvalidJson;
+            }
+        }
+        if (provider.base_url.len == 0 and
+            provider.endpoints.anthropic.len == 0 and
+            provider.endpoints.chat.len == 0 and
+            provider.endpoints.responses.len == 0 and
+            provider.endpoints.gemini.len == 0)
         {
             return error.InvalidJson;
         }
