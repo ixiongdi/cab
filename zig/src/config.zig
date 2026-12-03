@@ -28,6 +28,7 @@ pub const Header = struct {
 
 pub const Provider = struct {
     id: []const u8 = "",
+    name: []const u8 = "",
     kind: ProviderKind = .anthropic,
     base_url: []const u8 = "",
     api_key: []const u8 = "",
@@ -43,14 +44,43 @@ pub const Fallback = struct {
     model: []const u8,
 };
 
+pub const Strategy = enum {
+    /// Members are tried in the order written.
+    ordered,
+    /// Weights are kept for a weighted rotation; the first slice orders by
+    /// the member list and leaves the distribution to the next milestone.
+    weighted,
+    /// `pick` is used, or the first member when it is empty.
+    manual,
+};
+
+/// A routing group, as Magpie's `provider.Group` has it: an ordered list of
+/// `provider/model` or `group/<id>` members. A request that names a group is
+/// served by its members in that order.
+pub const Group = struct {
+    id: []const u8 = "",
+    name: []const u8 = "",
+    strategy: Strategy = .ordered,
+    members: []const []const u8 = &.{},
+    /// Parallel to `members`; empty means every member weighs one.
+    weights: []const u32 = &.{},
+    /// The member a manual group sends every request to.
+    pick: []const u8 = "",
+    enabled: bool = true,
+};
+
 pub const Route = struct {
     /// Name the agent asks for (e.g. `auto`, `claude/cab/auto`).
     name: []const u8 = "auto",
-    /// Provider id from `providers`.
-    provider: []const u8,
-    /// Upstream model id.
-    model: []const u8,
-    /// Tried in order when the primary answers a retryable failure.
+    /// Provider id from `providers`; empty when `group` is set.
+    provider: []const u8 = "",
+    /// Upstream model id; empty when `group` is set.
+    model: []const u8 = "",
+    /// Routing group id or name; empty for a direct provider/model route.
+    group: []const u8 = "",
+    /// Glob patterns over the requested model (e.g. `claude-*`, `gpt-*`).
+    match: []const []const u8 = &.{},
+    /// Tried in order after the route's primary candidates.
     fallback: []const Fallback = &.{},
 };
 
@@ -69,6 +99,7 @@ pub const Config = struct {
     fallback_cooldown_seconds: u32 = 60,
     max_body_bytes: usize = 100 * 1024 * 1024,
     providers: []const Provider = &.{},
+    groups: []const Group = &.{},
     routes: []const Route = &.{},
 };
 
@@ -118,25 +149,85 @@ pub fn load(
 fn validate(config: *const Config) !void {
     if (config.port == 0) return error.InvalidJson;
     if (config.host.len == 0) return error.InvalidJson;
+    if (config.max_attempts == 0) return error.InvalidJson;
 
-    for (config.providers) |provider| {
+    for (config.providers, 0..) |provider, index| {
         if (provider.id.len == 0) return error.InvalidJson;
         if (!std.mem.startsWith(u8, provider.base_url, "http://") and
             !std.mem.startsWith(u8, provider.base_url, "https://"))
         {
             return error.InvalidJson;
         }
+        for (config.providers[0..index]) |other| {
+            if (std.mem.eql(u8, provider.id, other.id)) return error.InvalidJson;
+        }
     }
 
-    if (config.max_attempts == 0) return error.InvalidJson;
-    for (config.routes) |route| {
-        if (route.model.len == 0) return error.InvalidJson;
-        _ = findProvider(config, route.provider) orelse return error.InvalidJson;
+    for (config.groups, 0..) |group, index| {
+        if (group.id.len == 0) return error.InvalidJson;
+        if (group.weights.len != 0 and group.weights.len != group.members.len) return error.InvalidJson;
+        for (config.groups[0..index]) |other| {
+            if (std.mem.eql(u8, group.id, other.id)) return error.InvalidJson;
+        }
+        for (group.members) |member| {
+            const parsed = parseMember(member) orelse return error.InvalidJson;
+            switch (parsed) {
+                .group => |id| if (findGroup(config, id) == null) return error.InvalidJson,
+                .model => |target| {
+                    if (findProvider(config, target.provider) == null) return error.InvalidJson;
+                    if (target.model.len == 0) return error.InvalidJson;
+                },
+            }
+        }
+    }
+
+    for (config.routes, 0..) |route, index| {
+        if (route.name.len == 0) return error.InvalidJson;
+        for (config.routes[0..index]) |other| {
+            if (std.mem.eql(u8, route.name, other.name)) return error.InvalidJson;
+        }
+        if (route.group.len > 0) {
+            if (findGroup(config, route.group) == null) return error.InvalidJson;
+        } else {
+            if (route.model.len == 0) return error.InvalidJson;
+            _ = findProvider(config, route.provider) orelse return error.InvalidJson;
+        }
+        for (route.match) |pattern| {
+            if (pattern.len == 0) return error.InvalidJson;
+        }
         for (route.fallback) |fallback| {
             if (fallback.model.len == 0) return error.InvalidJson;
             _ = findProvider(config, fallback.provider) orelse return error.InvalidJson;
         }
     }
+}
+
+pub const Member = union(enum) {
+    group: []const u8,
+    model: struct { provider: []const u8, model: []const u8 },
+};
+
+/// Parse `group/<id>` or `provider/model` (the model may contain `/`).
+pub fn parseMember(member: []const u8) ?Member {
+    const text = std.mem.trim(u8, member, " \t");
+    if (text.len == 0) return null;
+    if (std.mem.startsWith(u8, text, "group/")) {
+        const id = text["group/".len..];
+        if (id.len == 0) return null;
+        return .{ .group = id };
+    }
+    const slash = std.mem.findScalar(u8, text, '/') orelse return null;
+    if (slash == 0 or slash + 1 >= text.len) return null;
+    return .{ .model = .{ .provider = text[0..slash], .model = text[slash + 1 ..] } };
+}
+
+pub fn findGroup(config: *const Config, id_or_name: []const u8) ?*const Group {
+    for (config.groups) |*group| {
+        if (std.mem.eql(u8, group.id, id_or_name) or std.mem.eql(u8, group.name, id_or_name)) {
+            return group;
+        }
+    }
+    return null;
 }
 
 pub fn findProvider(config: *const Config, id: []const u8) ?*const Provider {

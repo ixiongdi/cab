@@ -40,8 +40,9 @@ Claude Code: CAB ok
 # OpenAI Chat 客户端 → OpenAI Responses 上游
 非流式：content="RESP up ok"；流式：chat.completion.chunk + [DONE]
 
-# fallback / retry
-primary=错误端口, fallback=真实上游: 200，x-cab-provider=good
+# 路由组 / fallback / retry
+group=coding: bad → good, 200, x-cab-provider=good
+GET /api/providers /api/groups /api/routes /api/gateway: 200
 429 + Retry-After: 1: 客户端只收到最终 200/SSE，latency≈1000ms
 ```
 
@@ -59,6 +60,7 @@ primary=错误端口, fallback=真实上游: 200，x-cab-provider=good
 | SSE 流式转发（上游 → 下游，边读边写） | ✅ |
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
+| 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
@@ -113,12 +115,23 @@ zig build test
       "enabled": true
     }
   ],
+  "groups": [
+    {
+      "id": "coding",
+      "name": "Coding",
+      "strategy": "ordered",
+      "members": ["anthropic/claude-sonnet-4-5", "openai/gpt-5.5"]
+    }
+  ],
   "routes": [
     {
       "name": "auto",
-      "provider": "anthropic",
-      "model": "claude-sonnet-4-5",
-      "fallback": []
+      "group": "coding"
+    },
+    {
+      "name": "claude",
+      "group": "coding",
+      "match": ["claude-*"]
     }
   ]
 }
@@ -132,7 +145,10 @@ zig build test
   显式模型按 route 名 → provider 模型 → `provider-id/model` 前缀 → 单 provider 直通依次匹配。
 - 网关认证对 `/v1/*` 生效；`/health` 与管理 API 不鉴权（仅监听本机）。
 - `log_retention_days`：启动/换日时删除更早的每日日志文件；`0` 表示永久保留。
-- `routes[].fallback`：主候选返回可重试失败后按顺序尝试；可跨协议（例如 Anthropic → Chat）。
+- `groups[]`：路由组，成员写 `provider/model` 或嵌套 `group/<id>`；`strategy` 为 `ordered` / `weighted` / `manual`。
+  当前 `weighted` 按成员顺序执行，权重字段已保留；`manual` 使用 `pick`（为空取第一个成员）。
+- `routes[]`：`group` 路由到路由组，或直接写 `provider` + `model`；`match` 是请求模型名的 glob（如 `claude-*`）。
+- `routes[].fallback`：路由主候选之后追加的 provider/model；可跨协议。
 - `max_attempts`：单请求最多上游尝试次数（1 关闭重试）。
 - `fallback_cooldown_seconds`：可重试失败后 provider 冷却基数，失败次数越多冷却越长（上限 5×）。
 
@@ -144,6 +160,10 @@ zig build test
 | DELETE | `/api/logs` | 清空日志文件与聚合 |
 | GET | `/api/usage/summary?range=day\|week\|month\|all` | token/成本汇总，按 provider/model/agent 分组 |
 | GET | `/api/dashboard/stats` | 总请求/总 token/活跃 provider/model/最近 5 条 |
+| GET | `/api/providers`、`/api/providers/{id}` | 供应商列表/详情（不返回 API key） |
+| GET | `/api/groups`、`/api/groups/{id}` | 路由组列表/详情 |
+| GET | `/api/routes` | 路由列表 |
+| GET | `/api/gateway` | 网关 host/port/version 与 provider/group/route 数量 |
 | GET | `/health`、`/api/health` | 健康检查 |
 
 ## 协议翻译
@@ -176,6 +196,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - unsigned thinking 回放、Chat 工具结果里的图片
 - Chat 历史 `reasoning_content` 无条件回传，严格的 OpenAI 兼容服务可能需要按 host 关闭
 - 错误事件统一成简单 JSON/`api_error`，未完整复刻各协议的 vendor error 事件
+- 管理 API 目前只读；provider/route/group 的增删改和热加载尚未实现
+- `weighted` 路由组暂按 `ordered` 执行；组级 `match` 模式、权重轮询、组级 affinity 待补
 
 ## Claude Code 无头验证
 
@@ -202,6 +224,7 @@ zig/
 │   ├── health.zig         # provider 冷却/恢复
 │   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
 │   ├── usage.zig          # JSON/SSE token 与成本提取
+│   ├── config.zig       # Provider / Route / Group 数据模型
 │   ├── protocol/
 │   │   ├── ir.zig         # protocol-neutral Request/Result/Part
 │   │   ├── anthropic.zig  # Messages 读取/构建/响应
@@ -226,7 +249,9 @@ zig/
    只有 `/v1/messages`、`/v1/chat/completions`、`/v1/responses` 会写请求日志。
 7. **用量提取**：非流式解析响应 JSON；流式逐行解析 `data:` 事件中的 `usage`，
    按字段取最大值合并（Anthropic 的 `message_start` + `message_delta`、OpenAI 末尾 usage）。
-8. **代理重试**（参考 Magpie 的 fallback 原则）：只在还没有向客户端写过响应时重试；
+8. **路由组**（参考 Magpie 的 `provider.Group`）：`provider/model` 与嵌套 `group/<id>` 成员、
+   `ordered` / `manual` 选路、glob 路由匹配；请求解析顺序为 group → route → provider/model。
+9. **代理重试**（参考 Magpie 的 fallback 原则）：只在还没有向客户端写过响应时重试；
    可重试状态包括 401/402/403/404/408/409/425/429/5xx；优先尝试 fallback，
    429 的 `Retry-After` 会延长等待；失败的 provider 冷却后下次请求排到后面。
    目前没有上游连接/首字节硬超时，客户端断开也只会终止正在写的流。
@@ -239,7 +264,7 @@ zig/
    工具结果图片、unsigned thinking 回放、厂商私有字段和完整的错误事件。
 3. **路由策略（剩余）**：多 key/账号轮换、quota、cache affinity、请求整形、
    上游连接/首字节超时。
-4. **管理 API 与前端**：`/api/providers`、`/api/routes`、dashboard、静态 UI。
+4. **管理 API（读写）与前端**：provider/route/group 的增删改、热加载、dashboard、静态 UI。
 5. **Agent 配置写入**、catalog 同步、AA benchmark。
 6. **运行时健壮性**：连接数上限、超时、客户端断开取消、优雅退出、Windows 服务、自更新。
 7. **HTTP/2 / 入站 TLS**（本机 HTTP 不需要；std 只有 TLS 客户端，没有 TLS 服务端）。

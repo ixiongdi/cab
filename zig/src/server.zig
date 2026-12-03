@@ -36,6 +36,44 @@ const UsageOut = struct {
     by_agent: std.json.Value,
 };
 
+const ProviderView = struct {
+    id: []const u8,
+    name: []const u8,
+    kind: config_mod.ProviderKind,
+    base_url: []const u8,
+    auth: config_mod.Auth,
+    enabled: bool,
+    models: []const []const u8,
+};
+
+const GroupView = struct {
+    id: []const u8,
+    name: []const u8,
+    strategy: config_mod.Strategy,
+    members: []const []const u8,
+    weights: []const u32,
+    pick: []const u8,
+    enabled: bool,
+};
+
+const RouteView = struct {
+    name: []const u8,
+    provider: []const u8,
+    model: []const u8,
+    group: []const u8,
+    match: []const []const u8,
+    fallback: []const config_mod.Fallback,
+};
+
+const GatewayView = struct {
+    host: []const u8,
+    port: u16,
+    version: []const u8,
+    providers: usize,
+    groups: usize,
+    routes: usize,
+};
+
 const DashboardOut = struct {
     total_requests: i64,
     total_tokens: i64,
@@ -191,6 +229,30 @@ pub const Server = struct {
                 outcome.status = self.handleDashboard(request, arena) catch statusAfterError(request, 500);
                 return;
             }
+            if (std.mem.eql(u8, path, "/api/providers")) {
+                outcome.status = self.handleProviders(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.startsWith(u8, path, "/api/providers/")) {
+                outcome.status = self.handleProvider(request, arena, path["/api/providers/".len..]) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/groups")) {
+                outcome.status = self.handleGroups(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.startsWith(u8, path, "/api/groups/")) {
+                outcome.status = self.handleGroup(request, arena, path["/api/groups/".len..]) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/routes")) {
+                outcome.status = self.handleRoutes(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/gateway")) {
+                outcome.status = self.handleGateway(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
             outcome.status = 404;
             util.respondError(request, .not_found, "not_found_error", "unknown API endpoint");
             return;
@@ -304,6 +366,116 @@ pub const Server = struct {
         try util.respondJson(request, .ok, body);
     }
 
+    fn handleProviders(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        var providers = std.ArrayList(ProviderView).empty;
+        for (self.config.providers) |provider| {
+            try providers.append(arena, providerView(provider));
+        }
+        const out = struct { providers: []const ProviderView }{ .providers = providers.items };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleProvider(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        const provider = config_mod.findProvider(self.config, id) orelse {
+            util.respondError(request, .not_found, "not_found_error", "provider not found");
+            return 404;
+        };
+        const out = providerView(provider.*);
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleGroups(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        var groups = std.ArrayList(GroupView).empty;
+        for (self.config.groups) |group| {
+            try groups.append(arena, groupView(group));
+        }
+        const out = struct { groups: []const GroupView }{ .groups = groups.items };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleGroup(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        const group = config_mod.findGroup(self.config, id) orelse {
+            util.respondError(request, .not_found, "not_found_error", "group not found");
+            return 404;
+        };
+        const out = groupView(group.*);
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleRoutes(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        var routes = std.ArrayList(RouteView).empty;
+        for (self.config.routes) |route| {
+            try routes.append(arena, .{
+                .name = route.name,
+                .provider = route.provider,
+                .model = route.model,
+                .group = route.group,
+                .match = route.match,
+                .fallback = route.fallback,
+            });
+        }
+        const out = struct { routes: []const RouteView }{ .routes = routes.items };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleGateway(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        const out = GatewayView{
+            .host = self.config.host,
+            .port = self.config.port,
+            .version = version,
+            .providers = self.config.providers.len,
+            .groups = self.config.groups.len,
+            .routes = self.config.routes.len,
+        };
+        const body = try std.json.Stringify.valueAlloc(arena, out, .{});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
     fn handleLogs(
         self: *Server,
         request: *std.http.Server.Request,
@@ -399,6 +571,30 @@ pub const Server = struct {
         return 200;
     }
 };
+
+fn providerView(provider: config_mod.Provider) ProviderView {
+    return .{
+        .id = provider.id,
+        .name = if (provider.name.len > 0) provider.name else provider.id,
+        .kind = provider.kind,
+        .base_url = provider.base_url,
+        .auth = provider.auth,
+        .enabled = provider.enabled,
+        .models = provider.models,
+    };
+}
+
+fn groupView(group: config_mod.Group) GroupView {
+    return .{
+        .id = group.id,
+        .name = if (group.name.len > 0) group.name else group.id,
+        .strategy = group.strategy,
+        .members = group.members,
+        .weights = group.weights,
+        .pick = group.pick,
+        .enabled = group.enabled,
+    };
+}
 
 fn statusAfterError(request: *std.http.Server.Request, status: u16) u16 {
     util.respondError(request, util.statusFromCode(status), "api_error", "internal error");

@@ -110,17 +110,22 @@ pub const Gateway = struct {
             else => false,
         } else false;
 
-        const primary = select(self.config, requested_model) catch |err| {
+        const resolved = resolveRequest(self.config, requested_model, arena) catch |err| {
+            if (err == error.OutOfMemory) {
+                util.respondError(req, .internal_server_error, "api_error", "out of memory");
+                return .{ .status = 500, .bytes_in = body.len };
+            }
             const message = switch (err) {
                 error.NoProviders => "no enabled providers configured",
                 error.ProviderDisabled => "selected provider is disabled",
-                error.ModelNotFound => "no provider or route matches the requested model",
+                error.ModelNotFound => "no provider, route, or group matches the requested model",
+                error.OutOfMemory => unreachable,
             };
             util.respondError(req, .not_found, "model_not_found", message);
             return .{ .status = 404, .bytes_in = body.len, .error_message = message };
         };
 
-        const candidates = self.buildCandidates(arena, requested_model, primary) catch {
+        const candidates = self.orderCandidates(arena, resolved) catch {
             util.respondError(req, .internal_server_error, "api_error", "out of memory");
             return .{ .status = 500, .bytes_in = body.len };
         };
@@ -128,6 +133,7 @@ pub const Gateway = struct {
             util.respondError(req, .not_found, "model_not_found", "no enabled provider candidate");
             return .{ .status = 404, .bytes_in = body.len, .error_message = "no enabled provider candidate" };
         }
+        const primary = candidates.items[0];
 
         const client_protocol = protocolForPath(path);
         const max_attempts = @max(1, self.config.max_attempts);
@@ -185,30 +191,11 @@ pub const Gateway = struct {
         };
     }
 
-    fn buildCandidates(
+    fn orderCandidates(
         self: *Gateway,
         arena: std.mem.Allocator,
-        requested: []const u8,
-        primary: Selection,
+        list: std.ArrayList(Selection),
     ) !std.ArrayList(Selection) {
-        var list = std.ArrayList(Selection).empty;
-        try list.append(arena, primary);
-
-        if (resolveRoute(self.config, requested)) |route| {
-            for (route.fallback) |fallback| {
-                const provider = config_mod.findProvider(self.config, fallback.provider) orelse continue;
-                if (!provider.enabled) continue;
-                var duplicate = false;
-                for (list.items) |candidate| {
-                    if (candidate.provider == provider and std.mem.eql(u8, candidate.model, fallback.model)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) try list.append(arena, .{ .provider = provider, .model = fallback.model });
-            }
-        }
-
         // Healthy candidates first, resting ones at the back. If every
         // candidate is resting, keep the original order and try anyway.
         var healthy = std.ArrayList(Selection).empty;
@@ -281,18 +268,6 @@ pub const Gateway = struct {
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
     }
 };
-
-fn resolveRoute(config: *const Config, requested: []const u8) ?*const config_mod.Route {
-    const model = std.mem.trim(u8, requested, " \t\r\n");
-    const auto = model.len == 0 or std.mem.eql(u8, model, "auto") or
-        std.mem.eql(u8, model, "cab/auto") or std.mem.endsWith(u8, model, "/auto");
-    if (auto) {
-        if (config_mod.findRoute(config, "auto")) |route| return route;
-        if (config.routes.len > 0) return &config.routes[0];
-        return null;
-    }
-    return config_mod.findRoute(config, model);
-}
 
 fn retryableStatus(status: u16) bool {
     return switch (status) {
@@ -813,40 +788,82 @@ fn buildHeaders(
     return headers.items;
 }
 
-pub fn select(config: *const Config, requested: []const u8) SelectError!Selection {
+pub fn resolveRequest(
+    config: *const Config,
+    requested: []const u8,
+    arena: std.mem.Allocator,
+) !std.ArrayList(Selection) {
     if (config.providers.len == 0) return error.NoProviders;
-
     const model = std.mem.trim(u8, requested, " \t\r\n");
+    var out = std.ArrayList(Selection).empty;
 
     if (isAuto(model)) {
-        if (config_mod.findRoute(config, "auto")) |route| return fromRoute(config, route);
-        if (config.routes.len > 0) return fromRoute(config, &config.routes[0]);
-        return firstEnabled(config);
+        if (config_mod.findRoute(config, "auto")) |route| {
+            try resolveRouteCandidates(config, route, arena, &out);
+            return out;
+        }
+        if (config.routes.len > 0) {
+            try resolveRouteCandidates(config, &config.routes[0], arena, &out);
+            return out;
+        }
+        try appendUnique(arena, &out, try firstEnabled(config));
+        return out;
     }
 
-    if (config_mod.findRoute(config, model)) |route| return fromRoute(config, route);
+    if (std.mem.startsWith(u8, model, "group/")) {
+        const id = model["group/".len..];
+        if (config_mod.findGroup(config, id)) |group| {
+            var stack: [16][]const u8 = undefined;
+            try expandGroup(config, group, arena, &out, 0, &stack);
+            if (out.items.len > 0) return out;
+        }
+        return error.ModelNotFound;
+    }
+
+    if (config_mod.findGroup(config, model)) |group| {
+        var stack: [16][]const u8 = undefined;
+        try expandGroup(config, group, arena, &out, 0, &stack);
+        if (out.items.len > 0) return out;
+        return error.ModelNotFound;
+    }
+
+    if (config_mod.findRoute(config, model)) |route| {
+        try resolveRouteCandidates(config, route, arena, &out);
+        if (out.items.len > 0) return out;
+        return error.ModelNotFound;
+    }
+
+    for (config.routes) |*route| {
+        for (route.match) |pattern| {
+            if (globMatch(pattern, model)) {
+                try resolveRouteCandidates(config, route, arena, &out);
+                if (out.items.len > 0) return out;
+                return error.ModelNotFound;
+            }
+        }
+    }
 
     for (config.providers) |*provider| {
         if (!provider.enabled) continue;
         for (provider.models) |candidate| {
             if (std.mem.eql(u8, candidate, model)) {
-                return .{ .provider = provider, .model = model };
+                try appendUnique(arena, &out, .{ .provider = provider, .model = model });
+                return out;
             }
         }
     }
 
-    // "<provider-id>/<model>" prefix.
     if (std.mem.findScalar(u8, model, '/')) |slash| {
         if (slash > 0 and slash + 1 < model.len) {
             if (config_mod.findProvider(config, model[0..slash])) |provider| {
                 if (provider.enabled) {
-                    return .{ .provider = provider, .model = model[slash + 1 ..] };
+                    try appendUnique(arena, &out, .{ .provider = provider, .model = model[slash + 1 ..] });
+                    return out;
                 }
             }
         }
     }
 
-    // One provider: let the upstream decide about unknown/new model ids.
     var enabled_count: usize = 0;
     var only: ?*const Provider = null;
     for (config.providers) |*provider| {
@@ -855,10 +872,135 @@ pub fn select(config: *const Config, requested: []const u8) SelectError!Selectio
         only = provider;
     }
     if (enabled_count == 1) {
-        return .{ .provider = only.?, .model = model };
+        try appendUnique(arena, &out, .{ .provider = only.?, .model = model });
+        return out;
     }
 
     return error.ModelNotFound;
+}
+
+fn resolveRouteCandidates(
+    config: *const Config,
+    route: *const config_mod.Route,
+    arena: std.mem.Allocator,
+    out: *std.ArrayList(Selection),
+) !void {
+    if (route.group.len > 0) {
+        if (config_mod.findGroup(config, route.group)) |group| {
+            var stack: [16][]const u8 = undefined;
+            try expandGroup(config, group, arena, out, 0, &stack);
+        }
+    } else {
+        if (config_mod.findProvider(config, route.provider)) |provider| {
+            if (provider.enabled) {
+                try appendUnique(arena, out, .{ .provider = provider, .model = route.model });
+            }
+        }
+    }
+
+    for (route.fallback) |fallback| {
+        if (config_mod.findProvider(config, fallback.provider)) |provider| {
+            if (provider.enabled) {
+                try appendUnique(arena, out, .{ .provider = provider, .model = fallback.model });
+            }
+        }
+    }
+}
+
+fn expandGroup(
+    config: *const Config,
+    group: *const config_mod.Group,
+    arena: std.mem.Allocator,
+    out: *std.ArrayList(Selection),
+    depth: usize,
+    stack: *[16][]const u8,
+) !void {
+    if (!group.enabled or depth >= stack.len) return;
+    for (stack[0..depth]) |id| {
+        if (std.mem.eql(u8, id, group.id)) return;
+    }
+    stack[depth] = group.id;
+
+    var members: []const []const u8 = group.members;
+    if (group.strategy == .manual) {
+        var picked: ?usize = null;
+        if (group.pick.len > 0) {
+            for (group.members, 0..) |member, index| {
+                if (std.mem.eql(u8, member, group.pick)) {
+                    picked = index;
+                    break;
+                }
+            }
+        }
+        if (picked) |index| {
+            members = group.members[index .. index + 1];
+        } else if (members.len > 1) {
+            members = group.members[0..1];
+        }
+    }
+
+    for (members) |member| {
+        const parsed = config_mod.parseMember(member) orelse continue;
+        switch (parsed) {
+            .group => |id| {
+                if (config_mod.findGroup(config, id)) |nested| {
+                    try expandGroup(config, nested, arena, out, depth + 1, stack);
+                }
+            },
+            .model => |target| {
+                const provider = config_mod.findProvider(config, target.provider) orelse continue;
+                if (!provider.enabled) continue;
+                try appendUnique(arena, out, .{ .provider = provider, .model = target.model });
+            },
+        }
+    }
+}
+
+fn appendUnique(arena: std.mem.Allocator, out: *std.ArrayList(Selection), selection: Selection) !void {
+    for (out.items) |candidate| {
+        if (candidate.provider == selection.provider and
+            std.mem.eql(u8, candidate.model, selection.model))
+        {
+            return;
+        }
+    }
+    try out.append(arena, selection);
+}
+
+fn globMatch(pattern: []const u8, text: []const u8) bool {
+    var p: usize = 0;
+    var t: usize = 0;
+    var star: ?usize = null;
+    var star_text: usize = 0;
+    while (t < text.len) {
+        if (p < pattern.len and (pattern[p] == '?' or pattern[p] == text[t])) {
+            p += 1;
+            t += 1;
+        } else if (p < pattern.len and pattern[p] == '*') {
+            star = p;
+            star_text = t;
+            p += 1;
+        } else if (star) |star_index| {
+            p = star_index + 1;
+            star_text += 1;
+            t = star_text;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.len and pattern[p] == '*') p += 1;
+    return p == pattern.len;
+}
+
+pub fn select(config: *const Config, requested: []const u8) SelectError!Selection {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const list = resolveRequest(config, requested, arena.allocator()) catch |err| switch (err) {
+        error.OutOfMemory => return error.ModelNotFound,
+        else => |e| return e,
+    };
+    if (list.items.len == 0) return error.ModelNotFound;
+    return list.items[0];
 }
 
 fn isAuto(model: []const u8) bool {
@@ -965,4 +1107,102 @@ test "url join" {
     const versioned = try joinUrl(arena, "https://example.com/v1", "/v1/messages");
     defer arena.free(versioned);
     try testing.expectEqualStrings("https://example.com/v1/messages", versioned);
+}
+
+fn groupConfig(allocator: std.mem.Allocator) !std.json.Parsed(Config) {
+    return config_mod.parse(allocator,
+        \\{
+        \\  "providers": [
+        \\    {"id": "a", "base_url": "https://a.example", "models": ["m-a"]},
+        \\    {"id": "b", "kind": "openai", "base_url": "https://b.example", "models": ["m-b"]},
+        \\    {"id": "c", "base_url": "https://c.example", "models": ["m-c"]}
+        \\  ],
+        \\  "groups": [
+        \\    {"id": "g1", "name": "Main", "members": ["a/m-a", "b/m-b", "group/g2"]},
+        \\    {"id": "g2", "name": "Fallback", "members": ["c/m-c"]},
+        \\    {"id": "manual", "strategy": "manual", "members": ["a/m-a", "b/m-b"], "pick": "b/m-b"}
+        \\  ],
+        \\  "routes": [
+        \\    {"name": "auto", "group": "g1"},
+        \\    {"name": "claude", "group": "g2", "match": ["claude-*"]}
+        \\  ]
+        \\}
+    );
+}
+
+test "routing groups expand in order" {
+    var parsed = try groupConfig(testing.allocator);
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const candidates = try resolveRequest(&parsed.value, "auto", arena);
+    try testing.expectEqual(@as(usize, 3), candidates.items.len);
+    try testing.expectEqualStrings("a", candidates.items[0].provider.id);
+    try testing.expectEqualStrings("m-a", candidates.items[0].model);
+    try testing.expectEqualStrings("b", candidates.items[1].provider.id);
+    try testing.expectEqualStrings("c", candidates.items[2].provider.id);
+}
+
+test "group name, nested group, and manual pick" {
+    var parsed = try groupConfig(testing.allocator);
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const nested = try resolveRequest(&parsed.value, "group/g2", arena);
+    try testing.expectEqual(@as(usize, 1), nested.items.len);
+    try testing.expectEqualStrings("c", nested.items[0].provider.id);
+
+    const manual = try resolveRequest(&parsed.value, "manual", arena);
+    try testing.expectEqual(@as(usize, 1), manual.items.len);
+    try testing.expectEqualStrings("b", manual.items[0].provider.id);
+}
+
+test "route match glob and provider prefix" {
+    var parsed = try groupConfig(testing.allocator);
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const matched = try resolveRequest(&parsed.value, "claude-sonnet-4-5", arena);
+    try testing.expectEqualStrings("c", matched.items[0].provider.id);
+
+    const prefixed = try resolveRequest(&parsed.value, "b/m-b", arena);
+    try testing.expectEqualStrings("b", prefixed.items[0].provider.id);
+    try testing.expectEqualStrings("m-b", prefixed.items[0].model);
+}
+
+test "group cycle is bounded" {
+    var parsed = try config_mod.parse(testing.allocator,
+        \\{
+        \\  "providers": [{"id": "a", "base_url": "https://a.example", "models": ["m"]}],
+        \\  "groups": [
+        \\    {"id": "x", "members": ["group/y"]},
+        \\    {"id": "y", "members": ["group/x"]}
+        \\  ],
+        \\  "routes": [{"name": "auto", "group": "x"}]
+        \\}
+    );
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const result = try resolveRequest(&parsed.value, "auto", arena_state.allocator());
+    try testing.expectEqual(@as(usize, 0), result.items.len);
+}
+
+test "config rejects unknown group member" {
+    try testing.expectError(error.InvalidJson, config_mod.parse(testing.allocator,
+        \\{
+        \\  "providers": [{"id": "a", "base_url": "https://a.example"}],
+        \\  "groups": [{"id": "g", "members": ["missing/model"]}]
+        \\}
+    ));
 }
