@@ -177,6 +177,10 @@ test {
     _ = @import("config.zig");
     _ = @import("gateway.zig");
     _ = @import("server.zig");
+    _ = @import("protocol/anthropic.zig");
+    _ = @import("protocol/chat.zig");
+    _ = @import("protocol/ir.zig");
+    _ = @import("protocol/translate_test.zig");
     _ = @import("store.zig");
     _ = @import("usage.zig");
     _ = @import("util.zig");

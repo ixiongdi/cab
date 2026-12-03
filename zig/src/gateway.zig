@@ -1,11 +1,15 @@
 //! Model selection and upstream proxying.
 //!
-//! MVP scope: same-protocol passthrough (Anthropic -> Anthropic,
-//! OpenAI -> OpenAI) with SSE streaming. Cross-protocol translation is a later
-//! milestone and returns 501 for now.
+//! Same-protocol requests are relayed byte for byte. Anthropic Messages and
+//! OpenAI Chat Completions are translated in both directions (request,
+//! non-streaming response, and SSE) through the protocol/ IR.
 
 const std = @import("std");
 const config_mod = @import("config.zig");
+const anthropic_mod = @import("protocol/anthropic.zig");
+const chat_mod = @import("protocol/chat.zig");
+const ir = @import("protocol/ir.zig");
+const translate_mod = @import("protocol/translate.zig");
 const usage_mod = @import("usage.zig");
 const util = @import("util.zig");
 
@@ -95,14 +99,33 @@ pub const Gateway = struct {
             return .{ .status = 404, .bytes_in = body.len, .error_message = message };
         };
 
-        if (!protocolMatches(selection.provider.kind, path)) {
-            util.respondError(
+        const client_protocol = protocolForPath(path);
+        const upstream_protocol = protocolForKind(selection.provider.kind);
+        if (client_protocol != upstream_protocol) {
+            if (client_protocol == null or
+                !translatable(client_protocol.?, upstream_protocol) or
+                std.mem.eql(u8, path, "/v1/messages/count_tokens"))
+            {
+                util.respondError(
+                    req,
+                    .not_implemented,
+                    "not_implemented_error",
+                    "cross-protocol translation for this endpoint is not implemented",
+                );
+                return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
+            }
+            return translate(
+                self,
                 req,
-                .not_implemented,
-                "not_implemented_error",
-                "cross-protocol translation is not implemented in the Zig MVP yet",
+                parsed.value,
+                selection,
+                client_protocol.?,
+                upstream_protocol,
+                is_stream,
+                body.len,
+                headers,
+                arena,
             );
-            return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
         }
 
         // Rewrite `model` to the concrete upstream id selected by the route.
@@ -254,12 +277,294 @@ pub const Gateway = struct {
     }
 };
 
-fn protocolMatches(kind: config_mod.ProviderKind, path: []const u8) bool {
+fn protocolForPath(path: []const u8) ?ir.Protocol {
+    if (std.mem.eql(u8, path, "/v1/messages") or std.mem.eql(u8, path, "/v1/messages/count_tokens")) return .anthropic;
+    if (std.mem.eql(u8, path, "/v1/chat/completions")) return .chat;
+    if (std.mem.eql(u8, path, "/v1/responses")) return .responses;
+    return null;
+}
+
+fn protocolForKind(kind: config_mod.ProviderKind) ir.Protocol {
     return switch (kind) {
-        .anthropic => std.mem.eql(u8, path, "/v1/messages") or
-            std.mem.eql(u8, path, "/v1/messages/count_tokens"),
-        .openai => std.mem.eql(u8, path, "/v1/chat/completions"),
-        .openai_responses => std.mem.eql(u8, path, "/v1/responses"),
+        .anthropic => .anthropic,
+        .openai => .chat,
+        .openai_responses => .responses,
+    };
+}
+
+fn translatable(client: ir.Protocol, upstream: ir.Protocol) bool {
+    return (client == .anthropic and upstream == .chat) or
+        (client == .chat and upstream == .anthropic);
+}
+
+fn readUpstreamBody(
+    gateway: *Gateway,
+    response: *std.http.Client.Response,
+    arena: std.mem.Allocator,
+) ![]u8 {
+    var transfer_buffer: [16 * 1024]u8 = undefined;
+    const reader = response.reader(&transfer_buffer);
+    return reader.allocRemaining(arena, .limited(gateway.config.max_body_bytes));
+}
+
+fn upstreamErrorMessage(root: std.json.Value) []const u8 {
+    const object = ir.asObject(root) orelse return "upstream error";
+    if (object.get("error")) |error_value| {
+        if (ir.asObject(error_value)) |error_object| {
+            const message = ir.getString(error_object, "message");
+            if (message.len > 0) return message;
+        } else if (error_value == .string and error_value.string.len > 0) {
+            return error_value.string;
+        }
+    }
+    const message = ir.getString(object, "message");
+    if (message.len > 0) return message;
+    return "upstream error";
+}
+
+fn respondClientError(
+    req: *std.http.Server.Request,
+    protocol: ir.Protocol,
+    status_code: u16,
+    message: []const u8,
+    arena: std.mem.Allocator,
+) void {
+    const status = util.statusFromCode(status_code);
+    if (protocol != .chat) {
+        util.respondError(req, status, "api_error", message);
+        return;
+    }
+
+    var error_object: std.json.ObjectMap = .empty;
+    ir.put(&error_object, arena, "message", .{ .string = message }) catch {};
+    ir.put(&error_object, arena, "type", .{ .string = "api_error" }) catch {};
+    var root: std.json.ObjectMap = .empty;
+    ir.put(&root, arena, "error", .{ .object = error_object }) catch {};
+    const body = ir.stringify(arena, .{ .object = root }) catch {
+        util.respondError(req, status, "api_error", message);
+        return;
+    };
+    util.respondJson(req, status, body) catch {};
+}
+
+fn translate(
+    gateway: *Gateway,
+    req: *std.http.Server.Request,
+    root: std.json.Value,
+    selection: Selection,
+    client_protocol: ir.Protocol,
+    upstream_protocol: ir.Protocol,
+    is_stream: bool,
+    bytes_in: usize,
+    headers: util.HeaderSnapshot,
+    arena: std.mem.Allocator,
+) Outcome {
+    var request = switch (client_protocol) {
+        .anthropic => anthropic_mod.read(arena, root) catch {
+            util.respondError(req, .bad_request, "invalid_request_error", "invalid Anthropic request");
+            return .{ .status = 400, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid Anthropic request" };
+        },
+        .chat => chat_mod.read(arena, root) catch {
+            util.respondError(req, .bad_request, "invalid_request_error", "invalid Chat request");
+            return .{ .status = 400, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid Chat request" };
+        },
+        .responses => {
+            util.respondError(req, .not_implemented, "not_implemented_error", "Responses translation is not implemented");
+            return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        },
+    };
+    request.stream = is_stream;
+
+    const upstream_value = switch (upstream_protocol) {
+        .anthropic => anthropic_mod.build(arena, request, selection.model) catch {
+            util.respondError(req, .internal_server_error, "api_error", "failed to build the upstream request");
+            return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        },
+        .chat => chat_mod.build(arena, request, selection.model) catch {
+            util.respondError(req, .internal_server_error, "api_error", "failed to build the upstream request");
+            return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+        },
+        .responses => unreachable,
+    };
+    const upstream_body = ir.stringify(arena, upstream_value) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+    };
+
+    const upstream_path = if (upstream_protocol == .chat) "/v1/chat/completions" else "/v1/messages";
+    const upstream_url = joinUrl(arena, selection.provider.base_url, upstream_path) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+    };
+    const upstream_headers = buildHeaders(arena, headers, selection.provider) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+    };
+    const uri = std.Uri.parse(upstream_url) catch {
+        util.respondError(req, .internal_server_error, "api_error", "invalid provider base_url");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in };
+    };
+
+    var upstream_req = gateway.client.request(.POST, uri, .{
+        .headers = .{ .accept_encoding = .{ .override = "identity" } },
+        .extra_headers = upstream_headers,
+    }) catch |err| {
+        std.log.warn("upstream connect failed: {t}", .{err});
+        util.respondError(req, .bad_gateway, "api_error", "failed to reach upstream provider");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "failed to reach upstream provider" };
+    };
+    defer upstream_req.deinit();
+
+    upstream_req.sendBodyComplete(@constCast(upstream_body)) catch |err| {
+        std.log.warn("upstream send failed: {t}", .{err});
+        util.respondError(req, .bad_gateway, "api_error", "failed to send request to upstream provider");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "failed to send request to upstream provider" };
+    };
+
+    var head_buffer: [16 * 1024]u8 = undefined;
+    var response = upstream_req.receiveHead(&head_buffer) catch |err| {
+        std.log.warn("upstream response failed: {t}", .{err});
+        util.respondError(req, .bad_gateway, "api_error", "invalid response from upstream provider");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid response from upstream provider" };
+    };
+
+    const status_code: u16 = @intCast(@backingInt(response.head.status));
+    const status = util.statusFromCode(status_code);
+
+    if (status_code >= 400) {
+        const error_body = readUpstreamBody(gateway, &response, arena) catch "{}";
+        const error_root = std.json.parseFromSliceLeaky(std.json.Value, arena, error_body, .{
+            .parse_numbers = false,
+        }) catch std.json.Value{ .object = .empty };
+        const message = upstreamErrorMessage(error_root);
+        respondClientError(req, client_protocol, status_code, message, arena);
+        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = message };
+    }
+
+    const content_type = response.head.content_type orelse
+        if (is_stream) "text/event-stream" else "application/json";
+
+    if (is_stream) {
+        var stream_headers: [5]std.http.Header = undefined;
+        stream_headers[0] = .{ .name = "content-type", .value = "text/event-stream" };
+        stream_headers[1] = .{ .name = "cache-control", .value = "no-cache" };
+        stream_headers[2] = .{ .name = "x-cab-provider", .value = selection.provider.id };
+        stream_headers[3] = .{ .name = "x-cab-model", .value = selection.model };
+        stream_headers[4] = .{ .name = "access-control-allow-origin", .value = "*" };
+
+        var body_buffer: [16 * 1024]u8 = undefined;
+        var body_writer = req.respondStreaming(&body_buffer, .{
+            .respond_options = .{
+                .status = status,
+                .extra_headers = &stream_headers,
+            },
+        }) catch |err| {
+            std.log.debug("downstream streaming head failed: {t}", .{err});
+            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
+        };
+
+        if (std.mem.startsWith(u8, content_type, "text/event-stream")) {
+            var translator = translate_mod.Translator.init(arena, client_protocol, upstream_protocol) orelse {
+                body_writer.end() catch {};
+                util.respondError(req, .not_implemented, "not_implemented_error", "unsupported protocol pair");
+                return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
+            };
+            defer translator.deinit();
+
+            var transfer_buffer: [16 * 1024]u8 = undefined;
+            const reader = response.reader(&transfer_buffer);
+            var chunk: [16 * 1024]u8 = undefined;
+            while (true) {
+                const n = reader.readSliceShort(&chunk) catch |err| {
+                    std.log.debug("translated upstream read ended: {t}", .{err});
+                    break;
+                };
+                if (n == 0) break;
+                translator.feed(chunk[0..n], &body_writer.writer) catch break;
+                body_writer.flush() catch break;
+            }
+            translator.finish(&body_writer.writer) catch {};
+            const used = translator.usage();
+            body_writer.end() catch {};
+            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .usage = used };
+        }
+
+        // The upstream ignored `stream: true`; synthesize the SSE sequence.
+        const data = readUpstreamBody(gateway, &response, arena) catch {
+            body_writer.end() catch {};
+            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .error_message = "upstream body read failed" };
+        };
+        const parsed_body = std.json.parseFromSliceLeaky(std.json.Value, arena, data, .{
+            .parse_numbers = false,
+        }) catch {
+            body_writer.end() catch {};
+            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .error_message = "invalid upstream response" };
+        };
+        const result = resultFrom(upstream_protocol, arena, parsed_body);
+        switch (client_protocol) {
+            .anthropic => translate_mod.writeAnthropicResultSse(arena, &body_writer.writer, result, selection.model) catch {},
+            .chat => translate_mod.writeChatResultSse(arena, &body_writer.writer, result, selection.model, 0) catch {},
+            .responses => {},
+        }
+        body_writer.end() catch {};
+        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .usage = result.usage };
+    }
+
+    if (std.mem.startsWith(u8, content_type, "text/event-stream")) {
+        util.respondError(req, .bad_gateway, "api_error", "upstream returned a stream for a non-streaming request");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .error_message = "upstream returned a stream for a non-streaming request" };
+    }
+
+    const data = readUpstreamBody(gateway, &response, arena) catch {
+        util.respondError(req, .bad_gateway, "api_error", "failed to read upstream response");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .error_message = "failed to read upstream response" };
+    };
+    const parsed_body = std.json.parseFromSliceLeaky(std.json.Value, arena, data, .{
+        .parse_numbers = false,
+    }) catch {
+        util.respondError(req, .bad_gateway, "api_error", "invalid upstream response");
+        return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .error_message = "invalid upstream response" };
+    };
+    const result = resultFrom(upstream_protocol, arena, parsed_body);
+    const rendered = renderForClient(arena, client_protocol, result, selection.model) catch {
+        util.respondError(req, .internal_server_error, "api_error", "failed to render the response");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in };
+    };
+    const rendered_body = ir.stringify(arena, rendered) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in };
+    };
+
+    var header_storage: [4]std.http.Header = undefined;
+    header_storage[0] = .{ .name = "content-type", .value = "application/json" };
+    header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
+    header_storage[2] = .{ .name = "x-cab-model", .value = selection.model };
+    header_storage[3] = .{ .name = "access-control-allow-origin", .value = "*" };
+    req.respond(rendered_body, .{ .status = status, .extra_headers = &header_storage }) catch |err| {
+        std.log.debug("downstream write failed: {t}", .{err});
+        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .usage = result.usage };
+    };
+    return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .usage = result.usage };
+}
+
+fn resultFrom(protocol: ir.Protocol, arena: std.mem.Allocator, root: std.json.Value) ir.Result {
+    return switch (protocol) {
+        .anthropic => anthropic_mod.resultFromJson(arena, root),
+        .chat => chat_mod.resultFromJson(arena, root),
+        .responses => .{},
+    };
+}
+
+fn renderForClient(
+    arena: std.mem.Allocator,
+    protocol: ir.Protocol,
+    result: ir.Result,
+    model: []const u8,
+) !std.json.Value {
+    return switch (protocol) {
+        .anthropic => anthropic_mod.render(arena, result, model, result.id),
+        .chat => chat_mod.render(arena, result, model, 0),
+        .responses => error.Unsupported,
     };
 }
 

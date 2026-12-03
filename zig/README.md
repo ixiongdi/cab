@@ -12,13 +12,26 @@
 - 通过本机 Anthropic 兼容上游（3425）转发非流式与 SSE 流式请求；
 - **真实 Claude Code 无头模式**经 cabz（3125）输出 `CAB ok`；
 - 请求按天写入 `~/.cabz/logs/YYYY-MM-DD.jsonl`，启动时回放重建内存聚合；
-- `/api/logs`、`/api/usage/summary`、`/api/dashboard/stats` 返回真实 token 统计。
+- `/api/logs`、`/api/usage/summary`、`/api/dashboard/stats` 返回真实 token 统计；
+- **Anthropic ↔ OpenAI Chat 双向协议翻译**（请求、非流式响应、SSE 流式）已跑通：
+  Claude Code → Anthropic 协议 → cabz → OpenAI Chat 上游，输出 `CAB ok`。
 
 验证记录（节选）：
 
 ```text
+# Anthropic 客户端直连 Anthropic 上游
 POST /v1/messages?beta=true  agent=claude-code  status=200  stream=true
 input_tokens=98  cache_read_tokens=16128  output_tokens=5  total_tokens=16231
+
+# Anthropic 客户端（Claude Code）→ OpenAI Chat 上游，经协议翻译
+Claude Code: CAB ok
+POST /v1/messages  status=200  stream=true  output_tokens=4
+工具轮：Claude Code --output-format json 返回 num_turns=2（tool_use/tool_result 翻译生效）
+
+# OpenAI Chat 客户端 → Anthropic 上游，经协议翻译
+POST /v1/chat/completions  status=200
+{"choices":[{"message":{"content":"CAB zig ok"},"finish_reason":"stop"}], ...}
+流式：chat.completion.chunk + data: [DONE]
 ```
 
 ## 已实现
@@ -34,6 +47,8 @@ input_tokens=98  cache_read_tokens=16128  output_tokens=5  total_tokens=16231
 | `POST /v1/chat/completions`、`/v1/responses` | ✅ 同协议直通 |
 | SSE 流式转发（上游 → 下游，边读边写） | ✅ |
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
+| Anthropic Messages ↔ OpenAI Chat 双向翻译 | ✅ 请求 + 非流式 + SSE |
+| 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
 | 按天 JSONL 请求日志 + 启动回放 + 保留天数 | ✅ |
@@ -109,6 +124,28 @@ zig build test
 | GET | `/api/dashboard/stats` | 总请求/总 token/活跃 provider/model/最近 5 条 |
 | GET | `/health`、`/api/health` | 健康检查 |
 
+## 协议翻译
+
+客户端路径决定**客户端协议**，`provider.kind` 决定**上游协议**：
+
+| 客户端 | 上游 | 行为 |
+| --- | --- | --- |
+| `/v1/messages` | `kind: anthropic` | 原样直通 |
+| `/v1/chat/completions` | `kind: openai` | 原样直通 |
+| `/v1/messages` | `kind: openai` | Anthropic → Chat 翻译 |
+| `/v1/chat/completions` | `kind: anthropic` | Chat → Anthropic 翻译 |
+| `/v1/responses` | `kind: openai_responses` | 原样直通 |
+| 其他组合 | — | 返回 501（Responses 翻译尚未实现） |
+
+翻译遵循 [Magpie](https://github.com/yetone/magpie) 的 IR 思路（`internal/gateway/ir.go`、
+`anthropic.go`、`chat.go`，MIT）：先把请求读成 protocol-neutral 的 `Request`
+（text / image / tool_call / tool_result / thinking），再按上游协议构建；响应同样先读成
+`Result` / SSE 事件，再编码成客户端协议。Zig 实现是独立编写的精简版，不是代码移植。
+
+已覆盖：system、text、base64/URL 图片、工具定义与调用/结果、thinking、stop reason、
+usage（含 cache token）、SSE 流式事件顺序。已知简化：Responses 翻译、unsigned thinking
+回放、Chat 工具结果里的图片、部分厂商私有字段暂不支持。
+
 ## Claude Code 无头验证
 
 先启动 cabz（见上），然后：
@@ -133,6 +170,11 @@ zig/
 │   ├── gateway.zig        # 模型选择、请求重写、上游代理、SSE 转发
 │   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
 │   ├── usage.zig          # JSON/SSE token 与成本提取
+│   ├── protocol/
+│   │   ├── ir.zig         # protocol-neutral Request/Result/Part
+│   │   ├── anthropic.zig  # Messages 读取/构建/响应
+│   │   ├── chat.zig       # Chat 读取/构建/响应
+│   │   └── translate.zig  # 双向 SSE 状态机
 │   └── util.zig           # 路径/头/状态码/ISO8601/常量时间比较
 └── scripts/test-cc.ps1    # 真实 Claude Code 冒烟测试
 ```
@@ -156,7 +198,8 @@ zig/
 
 1. **SQLite 兼容/迁移**：当前文件存储不读 `cab.db`；迁移旧数据需要一次性导出脚本。
    日志量很大时可加聚合快照/压缩，避免启动回放变慢。
-2. **跨协议转换**：Anthropic ↔ OpenAI Chat ↔ Responses（旧网关约 12.9k 行的核心）。
+2. **协议翻译扩展**：OpenAI Responses 双向、工具结果图片、unsigned thinking 回放、
+   厂商私有字段（Responses 是旧网关的另一大块）。
 3. **路由策略**：fallback、429/重试/退避、provider 健康、quota、cache affinity、请求整形。
 4. **管理 API 与前端**：`/api/providers`、`/api/routes`、dashboard、静态 UI。
 5. **Agent 配置写入**、catalog 同步、AA benchmark。
