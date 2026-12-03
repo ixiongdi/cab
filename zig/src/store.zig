@@ -76,6 +76,8 @@ pub const LogQuery = struct {
     provider: ?[]const u8 = null,
     model: ?[]const u8 = null,
     status: ?[]const u8 = null,
+    /// ISO timestamp/date lower bound, inclusive.
+    since: ?[]const u8 = null,
     page: i64 = 1,
     per_page: i64 = 20,
 };
@@ -523,6 +525,9 @@ fn matches(record: RequestRecord, query: LogQuery, status_int: ?i64) bool {
     if (status_int) |status| {
         if (record.status_code != status) return false;
     }
+    if (query.since) |since| {
+        if (since.len > 0 and std.mem.order(u8, record.timestamp, since) == .lt) return false;
+    }
     return true;
 }
 
@@ -608,6 +613,11 @@ fn isLogName(name: []const u8) bool {
 
 fn lessThan(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
+}
+
+pub fn cutoffDate(io: std.Io, range: Range, buffer: []u8) []const u8 {
+    if (range == .all) return "";
+    return dateDaysAgo(io, range.days(), buffer);
 }
 
 fn todayDate(io: std.Io, buffer: []u8) []const u8 {

@@ -67,6 +67,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
 | 会话 affinity（provider/model/key 粘滞，auto/strict/off，TTL 清理） | ✅ 持久化 |
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
+| `/api/usage/records` 用量明细 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
@@ -188,6 +189,7 @@ Gemini endpoint 暂不参与选路）。字段：
 | GET | `/api/logs?page=&per_page=&agent=&provider=&model=&status=` | 分页请求日志（最新在前） |
 | DELETE | `/api/logs` | 清空日志文件与聚合 |
 | GET | `/api/usage/summary?range=day\|week\|month\|all` | token/成本汇总，按 provider/model/agent 分组 |
+| GET | `/api/usage/records?range=&page=&per_page=` | 用量明细（provider/model/agent/token/cost） |
 | GET | `/api/dashboard/stats` | 总请求/总 token/活跃 provider/model/最近 5 条 |
 | GET/POST | `/api/providers` | 供应商列表 / 新增 |
 | GET/PUT/DELETE | `/api/providers/{id}` | 供应商详情 / 更新 / 删除 |

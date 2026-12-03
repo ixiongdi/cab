@@ -79,6 +79,22 @@ const RouteView = struct {
     fallback: []const config_mod.Fallback,
 };
 
+const UsageRecordView = struct {
+    id: []const u8,
+    timestamp: []const u8,
+    provider_id: []const u8,
+    model_id: []const u8,
+    service_provider_id: []const u8,
+    agent_id: []const u8,
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_creation_tokens: i64,
+    cost_usd: f64,
+    subscription: bool = false,
+    request_id: []const u8,
+};
+
 const GatewayView = struct {
     host: []const u8,
     port: u16,
@@ -238,6 +254,10 @@ pub const Server = struct {
             }
             if (std.mem.eql(u8, path, "/api/usage/summary")) {
                 outcome.status = self.handleUsage(request, arena, target) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.eql(u8, path, "/api/usage/records")) {
+                outcome.status = self.handleUsageRecords(request, arena, target) catch statusAfterError(request, 500);
                 return;
             }
             if (std.mem.eql(u8, path, "/api/dashboard/stats")) {
@@ -1028,6 +1048,54 @@ pub const Server = struct {
         };
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
         try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn handleUsageRecords(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        target: []const u8,
+    ) !u16 {
+        if (request.head.method != .GET and request.head.method != .HEAD) {
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            return 405;
+        }
+        const range_text = (try util.queryParam(arena, target, "range")) orelse "month";
+        const range = store_mod.Range.parse(range_text);
+        var cutoff_buffer: [10]u8 = undefined;
+        const cutoff = store_mod.cutoffDate(self.io, range, &cutoff_buffer);
+        const page = try intParam(arena, target, "page", 1);
+        const per_page = try intParam(arena, target, "per_page", 50);
+
+        const result = try self.store.query(arena, .{
+            .since = cutoff,
+            .page = page,
+            .per_page = per_page,
+        });
+
+        var records = std.ArrayList(UsageRecordView).empty;
+        for (result.data) |record| {
+            try records.append(arena, .{
+                .id = record.id,
+                .timestamp = record.timestamp,
+                .provider_id = record.provider,
+                .model_id = record.model,
+                .service_provider_id = record.provider,
+                .agent_id = record.agent,
+                .input_tokens = record.input_tokens,
+                .output_tokens = record.output_tokens,
+                .cache_read_tokens = record.cache_read_tokens,
+                .cache_creation_tokens = record.cache_creation_tokens,
+                .cost_usd = record.cost_usd,
+                .request_id = record.id,
+            });
+        }
+        const out = struct { data: []const UsageRecordView, total: i64 }{
+            .data = records.items,
+            .total = result.total,
+        };
+        try util.respondJson(request, .ok, try std.json.Stringify.valueAlloc(arena, out, .{}));
         return 200;
     }
 
