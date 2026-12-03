@@ -254,11 +254,15 @@ pub const Server = struct {
                 return;
             }
             if (std.mem.startsWith(u8, path, "/api/groups/")) {
-                outcome.status = self.handleGroup(request, arena, path["/api/groups/".len..]) catch statusAfterError(request, 500);
+                outcome.status = self.handleGroupRoute(request, arena, path["/api/groups/".len..]) catch statusAfterError(request, 500);
                 return;
             }
             if (std.mem.eql(u8, path, "/api/routes")) {
                 outcome.status = self.handleRoutes(request, arena) catch statusAfterError(request, 500);
+                return;
+            }
+            if (std.mem.startsWith(u8, path, "/api/routes/")) {
+                outcome.status = self.handleRouteRoute(request, arena, path["/api/routes/".len..]) catch statusAfterError(request, 500);
                 return;
             }
             if (std.mem.eql(u8, path, "/api/gateway")) {
@@ -418,6 +422,274 @@ pub const Server = struct {
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
         try util.respondJson(request, .ok, body);
         return 200;
+    }
+
+    fn handleGroupRoute(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        return switch (request.head.method) {
+            .GET, .HEAD => self.handleGroup(request, arena, id),
+            .PUT => self.handleGroupPut(request, arena, id),
+            .DELETE => self.handleGroupDelete(request, arena, id),
+            else => {
+                util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET, PUT, or DELETE");
+                return 405;
+            },
+        };
+    }
+
+    fn handleGroupCreate(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch return bodyError(request);
+        const value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{ .parse_numbers = false }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = ir.asObject(value) orelse {
+            util.respondError(request, .bad_request, "invalid_request_error", "group must be a JSON object");
+            return 400;
+        };
+        const id = ir.getString(object, "id");
+        if (id.len == 0) {
+            util.respondError(request, .bad_request, "invalid_request_error", "group id is required");
+            return 400;
+        }
+
+        var doc = try self.currentDoc(arena);
+        var groups = try groupArray(arena, &doc);
+        for (groups.items) |item| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                util.respondError(request, .conflict, "conflict_error", "group already exists");
+                return 409;
+            }
+        }
+        try groups.append(value);
+        try doc.object.put(arena, "groups", .{ .array = groups });
+        _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+
+        const group = config_mod.findGroup(self.config_store.load(), id) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "group not found after save");
+            return 500;
+        };
+        const out = groupView(group.*);
+        try util.respondJson(request, .created, try std.json.Stringify.valueAlloc(arena, out, .{}));
+        return 201;
+    }
+
+    fn handleGroupPut(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch return bodyError(request);
+        var value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{ .parse_numbers = false }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = switch (value) {
+            .object => |*obj| obj,
+            else => {
+                util.respondError(request, .bad_request, "invalid_request_error", "group must be a JSON object");
+                return 400;
+            },
+        };
+        try object.put(arena, "id", .{ .string = id });
+
+        var doc = try self.currentDoc(arena);
+        var groups = try groupArray(arena, &doc);
+        var found = false;
+        for (groups.items, 0..) |item, index| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                groups.items[index] = value;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            util.respondError(request, .not_found, "not_found_error", "group not found");
+            return 404;
+        }
+        try doc.object.put(arena, "groups", .{ .array = groups });
+        _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+
+        const group = config_mod.findGroup(self.config_store.load(), id) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "group not found after save");
+            return 500;
+        };
+        const out = groupView(group.*);
+        try util.respondJson(request, .ok, try std.json.Stringify.valueAlloc(arena, out, .{}));
+        return 200;
+    }
+
+    fn handleGroupDelete(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        var doc = try self.currentDoc(arena);
+        var groups = try groupArray(arena, &doc);
+        var found = false;
+        for (groups.items, 0..) |item, index| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                _ = groups.orderedRemove(index);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            util.respondError(request, .not_found, "not_found_error", "group not found");
+            return 404;
+        }
+        try doc.object.put(arena, "groups", .{ .array = groups });
+        _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+        try util.respondJson(request, .ok, try std.fmt.allocPrint(arena, "{{\"deleted\":true,\"id\":\"{s}\"}}", .{id}));
+        return 200;
+    }
+
+    fn handleRouteRoute(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        name: []const u8,
+    ) !u16 {
+        if (request.head.method == .GET or request.head.method == .HEAD) {
+            const route = config_mod.findRoute(self.config_store.load(), name) orelse {
+                util.respondError(request, .not_found, "not_found_error", "route not found");
+                return 404;
+            };
+            try util.respondJson(request, .ok, try std.json.Stringify.valueAlloc(arena, routeView(route.*), .{}));
+            return 200;
+        }
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch return bodyError(request);
+        switch (request.head.method) {
+            .PUT => {},
+            .DELETE => {
+                var doc = try self.currentDoc(arena);
+                var routes = try routeArray(arena, &doc);
+                var found = false;
+                for (routes.items, 0..) |item, index| {
+                    if (item == .object and std.mem.eql(u8, ir.getString(item.object, "name"), name)) {
+                        _ = routes.orderedRemove(index);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    util.respondError(request, .not_found, "not_found_error", "route not found");
+                    return 404;
+                }
+                try doc.object.put(arena, "routes", .{ .array = routes });
+                _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+                try util.respondJson(request, .ok, try std.fmt.allocPrint(arena, "{{\"deleted\":true,\"name\":\"{s}\"}}", .{name}));
+                return 200;
+            },
+            else => {
+                util.respondError(request, .method_not_allowed, "invalid_request_error", "expected PUT or DELETE");
+                return 405;
+            },
+        }
+        if (body.len == 0) {
+            util.respondError(request, .bad_request, "invalid_request_error", "route body is required");
+            return 400;
+        }
+        var value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{ .parse_numbers = false }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = switch (value) {
+            .object => |*obj| obj,
+            else => {
+                util.respondError(request, .bad_request, "invalid_request_error", "route must be a JSON object");
+                return 400;
+            },
+        };
+        try object.put(arena, "name", .{ .string = name });
+
+        var doc = try self.currentDoc(arena);
+        var routes = try routeArray(arena, &doc);
+        var found = false;
+        for (routes.items, 0..) |item, index| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "name"), name)) {
+                routes.items[index] = value;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            util.respondError(request, .not_found, "not_found_error", "route not found");
+            return 404;
+        }
+        try doc.object.put(arena, "routes", .{ .array = routes });
+        _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+        const route = config_mod.findRoute(self.config_store.load(), name) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "route not found after save");
+            return 500;
+        };
+        try util.respondJson(request, .ok, try std.json.Stringify.valueAlloc(arena, routeView(route.*), .{}));
+        return 200;
+    }
+
+    fn handleRouteCreate(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch return bodyError(request);
+        const value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{ .parse_numbers = false }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = ir.asObject(value) orelse {
+            util.respondError(request, .bad_request, "invalid_request_error", "route must be a JSON object");
+            return 400;
+        };
+        const name = ir.getString(object, "name");
+        if (name.len == 0) {
+            util.respondError(request, .bad_request, "invalid_request_error", "route name is required");
+            return 400;
+        }
+        var doc = try self.currentDoc(arena);
+        var routes = try routeArray(arena, &doc);
+        for (routes.items) |item| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "name"), name)) {
+                util.respondError(request, .conflict, "conflict_error", "route already exists");
+                return 409;
+            }
+        }
+        try routes.append(value);
+        try doc.object.put(arena, "routes", .{ .array = routes });
+        _ = self.saveDoc(arena, doc) catch |err| return writeError(request, err);
+        const route = config_mod.findRoute(self.config_store.load(), name) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "route not found after save");
+            return 500;
+        };
+        try util.respondJson(request, .created, try std.json.Stringify.valueAlloc(arena, routeView(route.*), .{}));
+        return 201;
+    }
+
+    fn bodyError(request: *std.http.Server.Request) u16 {
+        util.respondError(request, .bad_request, "invalid_request_error", "failed to read body");
+        return 400;
     }
 
     fn handleProviderRoute(
@@ -621,8 +893,9 @@ pub const Server = struct {
     }
 
     fn handleGroups(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method == .POST) return self.handleGroupCreate(request, arena);
         if (request.head.method != .GET and request.head.method != .HEAD) {
-            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET or POST");
             return 405;
         }
         var groups = std.ArrayList(GroupView).empty;
@@ -656,8 +929,9 @@ pub const Server = struct {
     }
 
     fn handleRoutes(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method == .POST) return self.handleRouteCreate(request, arena);
         if (request.head.method != .GET and request.head.method != .HEAD) {
-            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET or POST");
             return 405;
         }
         var routes = std.ArrayList(RouteView).empty;
@@ -814,6 +1088,17 @@ fn providerView(arena: std.mem.Allocator, provider: config_mod.Provider) !Provid
     };
 }
 
+fn routeView(route: config_mod.Route) RouteView {
+    return .{
+        .name = route.name,
+        .provider = route.provider,
+        .model = route.model,
+        .group = route.group,
+        .match = route.match,
+        .fallback = route.fallback,
+    };
+}
+
 fn groupView(group: config_mod.Group) GroupView {
     return .{
         .id = group.id,
@@ -824,6 +1109,24 @@ fn groupView(group: config_mod.Group) GroupView {
         .pick = group.pick,
         .enabled = group.enabled,
     };
+}
+
+fn groupArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {
+    if (doc.* == .object) {
+        if (doc.object.get("groups")) |value| {
+            if (value == .array) return value.array;
+        }
+    }
+    return std.json.Array.init(arena);
+}
+
+fn routeArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {
+    if (doc.* == .object) {
+        if (doc.object.get("routes")) |value| {
+            if (value == .array) return value.array;
+        }
+    }
+    return std.json.Array.init(arena);
 }
 
 fn providerArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {

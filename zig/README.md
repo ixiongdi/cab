@@ -65,8 +65,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
-| 供应商 CRUD + 原子持久化 + 热加载 | ✅ |
-| 路由 / 路由组管理 API（只读） | ✅ |
+| 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
@@ -186,8 +185,10 @@ Gemini endpoint 暂不参与选路）。字段：
 | GET | `/api/dashboard/stats` | 总请求/总 token/活跃 provider/model/最近 5 条 |
 | GET/POST | `/api/providers` | 供应商列表 / 新增 |
 | GET/PUT/DELETE | `/api/providers/{id}` | 供应商详情 / 更新 / 删除 |
-| GET | `/api/groups`、`/api/groups/{id}` | 路由组列表/详情 |
-| GET | `/api/routes` | 路由列表 |
+| GET/POST | `/api/groups` | 路由组列表 / 新增 |
+| GET/PUT/DELETE | `/api/groups/{id}` | 路由组详情 / 更新 / 删除 |
+| GET/POST | `/api/routes` | 路由列表 / 新增 |
+| GET/PUT/DELETE | `/api/routes/{name}` | 路由详情 / 更新 / 删除 |
 | GET | `/api/gateway` | 网关 host/port/version 与 provider/group/route 数量 |
 | GET | `/health`、`/api/health` | 健康检查 |
 
@@ -221,7 +222,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - unsigned thinking 回放、Chat 工具结果里的图片
 - Chat 历史 `reasoning_content` 无条件回传，严格的 OpenAI 兼容服务可能需要按 host 关闭
 - 错误事件统一成简单 JSON/`api_error`，未完整复刻各协议的 vendor error 事件
-- provider 已支持写 API、持久化与热加载；route/group 写 API 尚未实现
+- provider / group / route 均已支持写 API、原子持久化与热加载
+- 删除被 route 引用的 group 会返回 400；先改 route 或删 route
 - `--magpie` 加载的 providers.json 只读，不会被写回
 - `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
 - 组级 affinity、sink、firstToken、patience、rules/classifier 待补
