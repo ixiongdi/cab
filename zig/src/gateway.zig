@@ -8,6 +8,7 @@ const std = @import("std");
 const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
 const health_mod = @import("health.zig");
+const key_health_mod = @import("key_health.zig");
 const chat_mod = @import("protocol/chat.zig");
 const ir = @import("protocol/ir.zig");
 const responses_mod = @import("protocol/responses.zig");
@@ -56,6 +57,7 @@ pub const Gateway = struct {
     config: *const Config,
     client: *std.http.Client,
     health: health_mod.Health,
+    key_health: key_health_mod.KeyHealth,
     rotation_seq: std.atomic.Value(u64) = .init(0),
 
     pub fn init(
@@ -70,11 +72,13 @@ pub const Gateway = struct {
             .config = config,
             .client = client,
             .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
+            .key_health = key_health_mod.KeyHealth.init(io, allocator, config.fallback_cooldown_seconds),
         };
     }
 
     pub fn deinit(self: *Gateway) void {
         self.health.deinit();
+        self.key_health.deinit();
     }
 
     /// Handle `/v1/messages`, `/v1/chat/completions`, or `/v1/responses`.
@@ -168,7 +172,7 @@ pub const Gateway = struct {
                 self.health.recordFailure(candidate.provider.id, 0);
                 continue;
             };
-            const key = selectKey(candidate.provider, upstream_protocol, attempt);
+            const key = selectKey(self, candidate.provider, upstream_protocol, attempt, rotation);
             const result: Attempt = if (client == upstream_protocol)
                 attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, arena)
             else
@@ -177,10 +181,12 @@ pub const Gateway = struct {
             switch (result) {
                 .done => |outcome| {
                     self.health.recordSuccess(candidate.provider.id);
+                    self.key_health.recordSuccess(candidate.provider.id, key);
                     return outcome;
                 },
                 .retry => |info| {
                     self.health.recordFailure(candidate.provider.id, info.retry_after_ms);
+                    self.key_health.recordFailure(candidate.provider.id, key, info.retry_after_ms);
                     last_status = info.status;
                     last_message = info.message;
                     retry_after_ms = info.retry_after_ms;
@@ -476,18 +482,54 @@ fn keySuitable(key: config_mod.Key, protocol: ir.Protocol) bool {
     return std.mem.eql(u8, key.protocol, @tagName(protocol));
 }
 
-fn selectKey(provider: *const Provider, protocol: ir.Protocol, attempt: u32) []const u8 {
-    var count: u32 = 0;
-    for (provider.keys) |key| if (keySuitable(key, protocol)) {
-        count += 1;
-    };
-    if (count > 0) {
-        var wanted = attempt % count;
+fn selectKey(
+    gateway: *Gateway,
+    provider: *const Provider,
+    protocol: ir.Protocol,
+    attempt: u32,
+    rotation: u64,
+) []const u8 {
+    var suitable: u32 = 0;
+    var available: u32 = 0;
+    for (provider.keys) |key| {
+        if (!keySuitable(key, protocol)) continue;
+        suitable += 1;
+        if (gateway.key_health.isAvailable(provider.id, key.key)) available += 1;
+    }
+    if (suitable == 0) return provider.api_key;
+
+    if (std.mem.eql(u8, provider.routing, "weight")) {
+        var total: u64 = 0;
         for (provider.keys) |key| {
             if (!keySuitable(key, protocol)) continue;
-            if (wanted == 0) return key.key;
-            wanted -= 1;
+            if (available > 0 and !gateway.key_health.isAvailable(provider.id, key.key)) continue;
+            total += if (key.weight > 0) key.weight else 1;
         }
+        if (total > 0) {
+            var slot = (rotation + attempt) % total;
+            for (provider.keys) |key| {
+                if (!keySuitable(key, protocol)) continue;
+                if (available > 0 and !gateway.key_health.isAvailable(provider.id, key.key)) continue;
+                const weight: u64 = if (key.weight > 0) key.weight else 1;
+                if (slot < weight) return key.key;
+                slot -= weight;
+            }
+        }
+    }
+
+    const usable = if (available > 0) available else suitable;
+    const ordered = std.mem.eql(u8, provider.routing, "order");
+    var wanted: u64 = if (ordered)
+        attempt
+    else
+        rotation + attempt;
+    wanted %= usable;
+
+    for (provider.keys) |key| {
+        if (!keySuitable(key, protocol)) continue;
+        if (available > 0 and !gateway.key_health.isAvailable(provider.id, key.key)) continue;
+        if (wanted == 0) return key.key;
+        wanted -= 1;
     }
     return provider.api_key;
 }

@@ -95,6 +95,7 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
             },
             .api_key = try allocator.dupe(u8, api_key),
             .keys = try mapKeys(allocator, provider.keys),
+            .routing = try allocator.dupe(u8, provider.routing),
             .auth = .bearer,
             .models = try dupeList(allocator, provider.models),
             .enabled = true,

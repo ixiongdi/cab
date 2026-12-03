@@ -203,6 +203,7 @@ fn usageError(message: []const u8) error{InvalidArguments} {
 test {
     _ = @import("config.zig");
     _ = @import("health.zig");
+    _ = @import("key_health.zig");
     _ = @import("magpie_config.zig");
     _ = @import("gateway.zig");
     _ = @import("server.zig");

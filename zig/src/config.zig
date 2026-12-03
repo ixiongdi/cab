@@ -53,6 +53,8 @@ pub const Provider = struct {
     /// Magpie keys/accounts. `api_key` is the first on key for code that
     /// still reads the single-key shape.
     keys: []const Key = &.{},
+    /// Magpie's key routing: "" (smart), order, rotate, usage, weight, drain.
+    routing: []const u8 = "",
     auth: Auth = .auto,
     models: []const []const u8 = &.{},
     /// Extra upstream headers, e.g. anthropic-beta.

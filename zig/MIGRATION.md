@@ -18,7 +18,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | Magpie area | Go source | Zig status |
 | --- | --- | --- |
 | providers.json reader | `internal/provider/provider.go` | providers, multi-endpoint, multi-key, groups, baseAPI |
-| providers / keys / accounts | `internal/provider/keys.go`, `account.go` | keys parsed; attempt-based rotation; per-key health/accounts pending |
+| providers / keys / accounts | `internal/provider/keys.go`, `account.go` | keys parsed; rotate/order/weight; per-key cooldown; accounts pending |
 | groups | `internal/provider/group.go` | members, nesting, manual/ordered/weighted; match/off; routing modes pending |
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
@@ -39,8 +39,9 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 
 ## Next
 
-1. Per-key health and protocol filtering are partial; key rotation is by
-   attempt index, not Magpie's routing modes (smart/rotate/use/weight/drain).
+1. Key routing supports rotate/order/weight with cooldown and protocol
+   filtering; smart/usage/drain are approximate, accounts and usage seats
+   still pending.
 2. Gemini endpoint selection and native Gemini protocol.
 3. Group routing modes (`smart`/`rotate`/`usage`/`weight`/`drain`),
    `sink`, `firstToken`, `patience`, rules/classifier, affinity.

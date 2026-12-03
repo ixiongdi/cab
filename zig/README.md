@@ -61,7 +61,8 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | SSE 流式转发（上游 → 下游，边读边写） | ✅ |
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
-| 供应商多 endpoint / 多 key 轮换 | ✅ 基础轮换 |
+| 供应商多 endpoint / 多 key 轮换 | ✅ |
+| per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
 | 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
@@ -147,7 +148,8 @@ Gemini endpoint 暂不参与选路）。字段：
 
 - `kind`：`anthropic` | `openai` | `openai_responses`；兼容旧配置。
 - `endpoints`：`anthropic` / `chat` / `responses` / `gemini` 各自 base URL；存在时优先于 `kind` + `base_url`。
-- `keys`：Magpie 多 key 列表（不暴露 key 值给管理 API）；请求按尝试次数轮换。
+- `keys`：Magpie 多 key 列表（不暴露 key 值给管理 API）；按 provider 路由模式轮换，失败 key 会冷却。
+- `routing`：`""`/`smart`、`order`、`rotate`、`weight`；`usage`/`drain` 暂按 rotate 近似。
 - `auth`：`auto`（按上游协议选 `x-api-key`/Bearer）| `x_api_key` | `bearer`。
 - `auth`：`auto`（Anthropic 用 `x-api-key`，OpenAI 用 Bearer）| `x_api_key` | `bearer`。
 - `base_url`：写 `https://host` 或 `https://host/v1` 均可，拼接时会去重 `/v1`。
@@ -211,6 +213,7 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - 管理 API 目前只读；provider/route/group 的增删改和热加载尚未实现
 - `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
 - 组级 affinity、sink、firstToken、patience、rules/classifier 待补
+- key 路由的 `smart` / `usage` / `drain` 是 rotate/weight 近似；没有 per-key usage 统计
 
 ## Claude Code 无头验证
 
