@@ -230,6 +230,10 @@ pub const Server = struct {
         if ((request.head.method == .GET or request.head.method == .HEAD) and
             (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, "/index.html")))
         {
+            if (try self.serveUi(request, arena, path)) {
+                outcome.status = 200;
+                return;
+            }
             try request.respond(ui_html, .{
                 .extra_headers = &.{.{ .name = "content-type", .value = "text/html; charset=utf-8" }},
             });
@@ -365,6 +369,16 @@ pub const Server = struct {
             return;
         }
 
+        if ((request.head.method == .GET or request.head.method == .HEAD) and
+            !std.mem.startsWith(u8, path, "/api/") and
+            !std.mem.startsWith(u8, path, "/v1/"))
+        {
+            if (try self.serveUi(request, arena, path)) {
+                outcome.status = 200;
+                return;
+            }
+        }
+
         util.respondError(request, .not_found, "not_found_error", "not found");
     }
 
@@ -441,6 +455,44 @@ pub const Server = struct {
             .last_id = if (models.items.len > 0) models.items[models.items.len - 1].id else "",
         }, .{});
         try util.respondJson(request, .ok, body);
+    }
+
+    fn serveUi(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        path: []const u8,
+    ) !bool {
+        const config = self.config_store.load();
+        if (config.ui_dir.len == 0) return false;
+
+        var relative = if (std.mem.eql(u8, path, "/")) "index.html" else std.mem.trimStart(u8, path, "/");
+        if (relative.len == 0) relative = "index.html";
+        if (std.mem.find(u8, relative, "..") != null) return false;
+
+        if (try readUiFile(self.io, arena, config.ui_dir, relative)) |content| {
+            try request.respond(content, .{
+                .extra_headers = &.{
+                    .{ .name = "content-type", .value = mimeType(relative) },
+                    .{ .name = "cache-control", .value = if (std.mem.startsWith(u8, relative, "assets/")) "public, max-age=31536000, immutable" else "no-cache" },
+                },
+            });
+            return true;
+        }
+
+        // SPA fallback: a client route without an extension gets index.html.
+        if (std.mem.findScalar(u8, relative, '.') == null) {
+            if (try readUiFile(self.io, arena, config.ui_dir, "index.html")) |content| {
+                try request.respond(content, .{
+                    .extra_headers = &.{
+                        .{ .name = "content-type", .value = "text/html; charset=utf-8" },
+                        .{ .name = "cache-control", .value = "no-cache" },
+                    },
+                });
+                return true;
+            }
+        }
+        return false;
     }
 
     fn handleProviders(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
@@ -1213,6 +1265,49 @@ fn routeArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {
         }
     }
     return std.json.Array.init(arena);
+}
+
+fn readUiFile(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    dir: []const u8,
+    relative: []const u8,
+) !?[]u8 {
+    const full = try std.fmt.allocPrint(arena, "{s}/{s}", .{ std.mem.trimEnd(u8, dir, "/\\"), relative });
+    var file = if (std.fs.path.isAbsolute(full))
+        std.Io.Dir.openFileAbsolute(io, full, .{}) catch return null
+    else
+        std.Io.Dir.cwd().openFile(io, full, .{}) catch return null;
+    defer file.close(io);
+
+    var buffer: [16 * 1024]u8 = undefined;
+    var reader = file.reader(io, &buffer);
+    return reader.interface.allocRemaining(arena, .limited(64 * 1024 * 1024)) catch null;
+}
+
+fn mimeType(path: []const u8) []const u8 {
+    const table = .{
+        .{ ".html", "text/html; charset=utf-8" },
+        .{ ".js", "text/javascript; charset=utf-8" },
+        .{ ".mjs", "text/javascript; charset=utf-8" },
+        .{ ".css", "text/css; charset=utf-8" },
+        .{ ".json", "application/json" },
+        .{ ".svg", "image/svg+xml" },
+        .{ ".png", "image/png" },
+        .{ ".jpg", "image/jpeg" },
+        .{ ".jpeg", "image/jpeg" },
+        .{ ".webp", "image/webp" },
+        .{ ".ico", "image/x-icon" },
+        .{ ".woff", "font/woff" },
+        .{ ".woff2", "font/woff2" },
+        .{ ".ttf", "font/ttf" },
+        .{ ".map", "application/json" },
+        .{ ".txt", "text/plain; charset=utf-8" },
+    };
+    inline for (table) |entry| {
+        if (std.mem.endsWith(u8, path, entry[0])) return entry[1];
+    }
+    return "application/octet-stream";
 }
 
 fn providerArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {

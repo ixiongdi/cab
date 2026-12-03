@@ -149,6 +149,8 @@ pub const Config = struct {
     affinity: AffinityMode = .auto,
     /// Affinity file; empty means ~/.cabz/affinity.json.
     affinity_file: []const u8 = "",
+    /// Static UI directory (e.g. web/dist); empty uses the embedded fallback.
+    ui_dir: []const u8 = "",
     /// Drop affinity pins not seen for this long (0 keeps them forever).
     affinity_ttl_seconds: u32 = 7 * 24 * 60 * 60,
     max_body_bytes: usize = 100 * 1024 * 1024,

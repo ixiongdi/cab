@@ -69,7 +69,8 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
 | `/api/usage/records` 用量明细 | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
-| 内嵌 Web GUI（供应商/路由组/路由/网关/用量） | ✅ 零依赖单页 |
+| 静态 UI 服务（`--ui-dir`，MIME/SPA fallback/缓存） | ✅ |
+| 内嵌 fallback UI（供应商/路由组/路由/网关/用量） | ✅ 零依赖单页 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
@@ -94,7 +95,8 @@ zig build test
 # 编辑配置后启动，默认 127.0.0.1:3125
 ./zig-out/bin/cabz.exe
 
-# 浏览器打开内嵌管理界面
+# 浏览器打开管理界面；默认内嵌 fallback，可指向现有 web/dist
+./zig-out/bin/cabz.exe --ui-dir "C:/Users/ixion/workspace/cab/web/dist"
 # http://127.0.0.1:3125/
 
 # 或直接读取 Magpie 的 providers.json（供应商 + 路由组）

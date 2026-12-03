@@ -53,6 +53,7 @@ pub fn main(init: std.process.Init) !void {
     var config_path: ?[]const u8 = null;
     var magpie_path: ?[]const u8 = null;
     var command: ?[]const u8 = null;
+    var ui_dir_override: ?[]const u8 = null;
     var host_override: ?[]const u8 = null;
     var port_override: ?u16 = null;
     var do_init = false;
@@ -68,6 +69,8 @@ pub fn main(init: std.process.Init) !void {
             do_init = true;
         } else if (std.mem.eql(u8, arg, "--config")) {
             config_path = args.next() orelse return usageError("--config requires a path");
+        } else if (std.mem.eql(u8, arg, "--ui-dir")) {
+            ui_dir_override = args.next() orelse return usageError("--ui-dir requires a path");
         } else if (std.mem.eql(u8, arg, "--magpie")) {
             magpie_path = args.next() orelse return usageError("--magpie requires a providers.json path");
         } else if (std.mem.eql(u8, arg, "--host")) {
@@ -130,6 +133,7 @@ pub fn main(init: std.process.Init) !void {
 
     if (host_override) |host| config.host = host;
     if (port_override) |port| config.port = port;
+    if (ui_dir_override) |dir| config.ui_dir = dir;
 
     if (command) |name| {
         try printCommand(io, allocator, name, config);
@@ -277,6 +281,7 @@ fn printHelp(io: std.Io) !void {
         \\Options:
         \\  --config PATH   Config file (default: ~/.cabz/config.json)
         \\  --magpie PATH   Load Magpie providers.json instead
+        \\  --ui-dir PATH   Static UI directory (e.g. web/dist)
         \\  --host ADDR     Override bind address
         \\  --port N        Override bind port
         \\  --init          Write an example config and exit
