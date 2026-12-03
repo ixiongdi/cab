@@ -1,6 +1,7 @@
 # cabz — 纯 Zig CAB 网关（重写分支 MVP）
 
-`zig-rewrite` 分支的可运行 MVP：**纯 Zig 0.17.1、零第三方依赖**的 CAB 网关。
+`zig-rewrite` 分支的 Magpie Go → Zig 迁移工程：**纯 Zig 0.17.1、零第三方依赖**的私有 Magpie 网关。
+迁移状态与方法见 [MIGRATION.md](MIGRATION.md)；Magpie 参考提交 `fd47b45cd`。
 只用标准库：`std.http.Server` / `std.http.Client` / `std.json` / `std.crypto` / `std.Io` / `std.Thread`。
 `build.zig.zon` 的 `dependencies` 为空，不链接 libc，不引入 C 文件。
 
@@ -84,6 +85,9 @@ zig build test
 
 # 编辑配置后启动，默认 127.0.0.1:3125
 ./zig-out/bin/cabz.exe
+
+# 或直接读取 Magpie 的 providers.json（供应商 + 路由组）
+./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json"
 ```
 
 按仓库约定，3125 上只能有一个网关实例。切换测试时先停掉 Rust 的 `dev:server`，
@@ -91,7 +95,8 @@ zig build test
 
 ## 配置
 
-默认路径 `~/.cabz/config.json`，字段：
+默认路径 `~/.cabz/config.json`；也可以用 `--magpie PATH` 直接读取 Magpie 的
+`~/.config/magpie/providers.json`（当前只取第一个可用 endpoint 和第一个 on key）。字段：
 
 ```json
 {
@@ -222,6 +227,7 @@ zig/
 │   ├── server.zig         # accept、路由、鉴权、/v1/models、管理 API
 │   ├── gateway.zig        # 模型选择、请求重写、上游代理、SSE 转发
 │   ├── health.zig         # provider 冷却/恢复
+│   ├── magpie_config.zig  # Magpie providers.json 兼容读取
 │   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
 │   ├── usage.zig          # JSON/SSE token 与成本提取
 │   ├── config.zig       # Provider / Route / Group 数据模型
@@ -268,6 +274,11 @@ zig/
 5. **Agent 配置写入**、catalog 同步、AA benchmark。
 6. **运行时健壮性**：连接数上限、超时、客户端断开取消、优雅退出、Windows 服务、自更新。
 7. **HTTP/2 / 入站 TLS**（本机 HTTP 不需要；std 只有 TLS 客户端，没有 TLS 服务端）。
+
+## 迁移状态
+
+完整映射、已完成模块和下一批 port 见 [MIGRATION.md](MIGRATION.md)。当前已经能直接跑
+Magpie 的 `providers.json`，但多 endpoint、多 key、GUI/plugins 等仍是后续 port。
 
 ## 与 Rust 版的关系
 

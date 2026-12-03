@@ -10,5 +10,6 @@
         "src",
         "scripts",
         "README.md",
+        "MIGRATION.md",
     },
 }

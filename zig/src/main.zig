@@ -8,6 +8,7 @@
 const std = @import("std");
 const config_mod = @import("config.zig");
 const gateway_mod = @import("gateway.zig");
+const magpie_config = @import("magpie_config.zig");
 const server_mod = @import("server.zig");
 const store_mod = @import("store.zig");
 
@@ -49,6 +50,7 @@ pub fn main(init: std.process.Init) !void {
     _ = args.next(); // executable
 
     var config_path: ?[]const u8 = null;
+    var magpie_path: ?[]const u8 = null;
     var host_override: ?[]const u8 = null;
     var port_override: ?u16 = null;
     var do_init = false;
@@ -64,6 +66,8 @@ pub fn main(init: std.process.Init) !void {
             do_init = true;
         } else if (std.mem.eql(u8, arg, "--config")) {
             config_path = args.next() orelse return usageError("--config requires a path");
+        } else if (std.mem.eql(u8, arg, "--magpie")) {
+            magpie_path = args.next() orelse return usageError("--magpie requires a providers.json path");
         } else if (std.mem.eql(u8, arg, "--host")) {
             host_override = args.next() orelse return usageError("--host requires an address");
         } else if (std.mem.eql(u8, arg, "--port")) {
@@ -83,13 +87,33 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    var parsed = config_mod.load(allocator, io, path) catch |err| {
-        std.log.err("cannot load config {s}: {t}", .{ path, err });
-        std.log.err("create one with: cabz --init --config {s}", .{path});
-        std.process.exit(1);
-    };
-    defer parsed.deinit();
-    const config = &parsed.value;
+    var config_storage: config_mod.Config = undefined;
+    var parsed_config: ?std.json.Parsed(config_mod.Config) = null;
+    defer if (parsed_config) |*parsed| parsed.deinit();
+
+    if (magpie_path) |magpie_file_path| {
+        const file = magpie_config.load(arena, io, magpie_file_path) catch |err| {
+            std.log.err("cannot load Magpie providers {s}: {t}", .{ magpie_file_path, err });
+            std.process.exit(1);
+        };
+        config_storage = magpie_config.toConfig(arena, file) catch |err| {
+            std.log.err("cannot map Magpie providers {s}: {t}", .{ magpie_file_path, err });
+            std.process.exit(1);
+        };
+        std.log.info("loaded Magpie config {s}: {d} providers, {d} groups", .{
+            magpie_file_path,
+            config_storage.providers.len,
+            config_storage.groups.len,
+        });
+    } else {
+        parsed_config = config_mod.load(allocator, io, path) catch |err| {
+            std.log.err("cannot load config {s}: {t}", .{ path, err });
+            std.log.err("create one with: cabz --init --config {s}", .{path});
+            std.process.exit(1);
+        };
+        config_storage = parsed_config.?.value;
+    }
+    const config = &config_storage;
 
     if (host_override) |host| config.host = host;
     if (port_override) |port| config.port = port;
@@ -158,6 +182,7 @@ fn printHelp(io: std.Io) !void {
         \\
         \\Options:
         \\  --config PATH   Config file (default: ~/.cabz/config.json)
+        \\  --magpie PATH   Load Magpie providers.json instead
         \\  --host ADDR     Override bind address
         \\  --port N        Override bind port
         \\  --init          Write an example config and exit
@@ -178,6 +203,7 @@ fn usageError(message: []const u8) error{InvalidArguments} {
 test {
     _ = @import("config.zig");
     _ = @import("health.zig");
+    _ = @import("magpie_config.zig");
     _ = @import("gateway.zig");
     _ = @import("server.zig");
     _ = @import("protocol/anthropic.zig");
