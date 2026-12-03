@@ -925,6 +925,25 @@ pub fn resolveRequestRotated(
         return out;
     }
 
+    if (std.mem.startsWith(u8, model, "auto/")) {
+        // Magpie's found group: every provider whose model list has this
+        // model, in provider order.
+        const wanted = model["auto/".len..];
+        if (wanted.len > 0) {
+            for (config.providers) |*provider| {
+                if (!provider.enabled) continue;
+                for (provider.models) |candidate| {
+                    if (std.mem.eql(u8, candidate, wanted)) {
+                        try appendUnique(arena, &out, .{ .provider = provider, .model = wanted });
+                        break;
+                    }
+                }
+            }
+            if (out.items.len > 0) return out;
+        }
+        return error.ModelNotFound;
+    }
+
     if (std.mem.startsWith(u8, model, "group/")) {
         const id = model["group/".len..];
         if (config_mod.findGroup(config, id)) |group| {
@@ -1447,4 +1466,30 @@ test "weighted group spreads the first candidate" {
         try testing.expectEqual(@as(usize, 2), list.items.len);
         try testing.expectEqualStrings(want, list.items[0].provider.id);
     }
+}
+
+test "auto/<model> finds every provider that serves it" {
+    var parsed = try config_mod.parse(testing.allocator,
+        \\{
+        \\  "providers": [
+        \\    {"id": "a", "base_url": "https://a.example", "models": ["shared", "a-only"]},
+        \\    {"id": "b", "kind": "openai", "base_url": "https://b.example", "models": ["shared"]}
+        \\  ]
+        \\}
+    );
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const shared = try resolveRequest(&parsed.value, "auto/shared", arena);
+    try testing.expectEqual(@as(usize, 2), shared.items.len);
+    try testing.expectEqualStrings("a", shared.items[0].provider.id);
+    try testing.expectEqualStrings("b", shared.items[1].provider.id);
+
+    _ = arena_state.reset(.retain_capacity);
+    const single = try resolveRequest(&parsed.value, "auto/a-only", arena);
+    try testing.expectEqual(@as(usize, 1), single.items.len);
+    try testing.expectEqualStrings("a", single.items[0].provider.id);
 }

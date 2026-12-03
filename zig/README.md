@@ -64,6 +64,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | 供应商多 endpoint / 多 key 轮换 | ✅ |
 | per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
+| `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
 | 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
 | CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
@@ -162,6 +163,7 @@ Gemini endpoint 暂不参与选路）。字段：
 - `base_url`：写 `https://host` 或 `https://host/v1` 均可，拼接时会去重 `/v1`。
 - `host` 目前必须是 IP 字面量（如 `127.0.0.1`），不支持主机名解析。
 - 客户端请求 `model: "auto"`、`"cab/auto"`、`"*/auto"` 时走 `routes` 里的 `auto`；
+- `model: "auto/<model>"` 按 Magpie 的 found group 解析：所有启用且模型列表含该 model 的 provider；
   显式模型按 route 名 → provider 模型 → `provider-id/model` 前缀 → 单 provider 直通依次匹配。
 - 网关认证对 `/v1/*` 生效；`/health` 与管理 API 不鉴权（仅监听本机）。
 - `log_retention_days`：启动/换日时删除更早的每日日志文件；`0` 表示永久保留。

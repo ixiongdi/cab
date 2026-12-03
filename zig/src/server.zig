@@ -360,10 +360,36 @@ pub const Server = struct {
             try appendModel(arena, &models, route.name);
             try appendModel(arena, &models, route.model);
         }
+        for (self.config.groups) |group| {
+            if (!group.enabled) continue;
+            try appendModel(arena, &models, group.id);
+            try appendModel(arena, &models, group.name);
+        }
         for (self.config.providers) |provider| {
             if (!provider.enabled) continue;
             for (provider.models) |model| {
                 try appendModel(arena, &models, model);
+            }
+        }
+        // Magpie's found groups: a model more than one provider serves is
+        // also asked as auto/<model>.
+        for (self.config.providers) |provider| {
+            if (!provider.enabled) continue;
+            for (provider.models) |model| {
+                var servers: usize = 0;
+                for (self.config.providers) |other| {
+                    if (!other.enabled) continue;
+                    for (other.models) |candidate| {
+                        if (std.mem.eql(u8, candidate, model)) {
+                            servers += 1;
+                            break;
+                        }
+                    }
+                }
+                if (servers >= 2) {
+                    const id = try std.fmt.allocPrint(arena, "auto/{s}", .{model});
+                    try appendModel(arena, &models, id);
+                }
             }
         }
 
