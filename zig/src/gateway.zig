@@ -7,6 +7,7 @@
 const std = @import("std");
 const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
+const config_store_mod = @import("config_store.zig");
 const health_mod = @import("health.zig");
 const key_health_mod = @import("key_health.zig");
 const chat_mod = @import("protocol/chat.zig");
@@ -54,7 +55,7 @@ pub const SelectError = error{
 pub const Gateway = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
-    config: *const Config,
+    store: *config_store_mod.Store,
     client: *std.http.Client,
     health: health_mod.Health,
     key_health: key_health_mod.KeyHealth,
@@ -63,13 +64,14 @@ pub const Gateway = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         io: std.Io,
-        config: *const Config,
+        store: *config_store_mod.Store,
         client: *std.http.Client,
     ) Gateway {
+        const config = store.load();
         return .{
             .allocator = allocator,
             .io = io,
-            .config = config,
+            .store = store,
             .client = client,
             .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
             .key_health = key_health_mod.KeyHealth.init(io, allocator, config.fallback_cooldown_seconds),
@@ -115,8 +117,9 @@ pub const Gateway = struct {
             else => false,
         } else false;
 
+        const config = self.store.load();
         const rotation = self.rotation_seq.fetchAdd(1, .monotonic);
-        const resolved = resolveRequestRotated(self.config, requested_model, arena, rotation) catch |err| {
+        const resolved = resolveRequestRotated(config, requested_model, arena, rotation) catch |err| {
             if (err == error.OutOfMemory) {
                 util.respondError(req, .internal_server_error, "api_error", "out of memory");
                 return .{ .status = 500, .bytes_in = body.len };
@@ -142,7 +145,7 @@ pub const Gateway = struct {
         const primary = candidates.items[0];
 
         const client_protocol = protocolForPath(path);
-        const max_attempts = @max(1, self.config.max_attempts);
+        const max_attempts = @max(1, config.max_attempts);
         var last_status: u16 = 502;
         var last_message: []const u8 = "upstream failed";
         var last_selection = primary;
@@ -548,7 +551,7 @@ fn readUpstreamBody(
 ) ![]u8 {
     var transfer_buffer: [16 * 1024]u8 = undefined;
     const reader = response.reader(&transfer_buffer);
-    return reader.allocRemaining(arena, .limited(gateway.config.max_body_bytes));
+    return reader.allocRemaining(arena, .limited(gateway.store.load().max_body_bytes));
 }
 
 fn upstreamErrorMessage(root: std.json.Value) []const u8 {

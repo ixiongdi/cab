@@ -3,7 +3,9 @@
 
 const std = @import("std");
 const config_mod = @import("config.zig");
+const config_store_mod = @import("config_store.zig");
 const gateway_mod = @import("gateway.zig");
+const ir = @import("protocol/ir.zig");
 const store_mod = @import("store.zig");
 const util = @import("util.zig");
 
@@ -97,11 +99,12 @@ pub const Server = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
     config: *const config_mod.Config,
+    config_store: *config_store_mod.Store,
     gateway: gateway_mod.Gateway,
     store: *store_mod.Store,
 
     pub fn run(self: *Server) !void {
-        const address = try std.Io.net.IpAddress.parse(self.config.host, self.config.port);
+        const address = try std.Io.net.IpAddress.parse(self.config_store.load().host, self.config_store.load().port);
         var listener = try address.listen(self.io, .{
             .mode = .stream,
             .reuse_address = true,
@@ -110,10 +113,10 @@ pub const Server = struct {
 
         std.log.info("cabz {s} listening on http://{s}:{d}", .{
             version,
-            self.config.host,
-            self.config.port,
+            self.config_store.load().host,
+            self.config_store.load().port,
         });
-        if (self.config.gateway_key.len == 0) {
+        if (self.config_store.load().gateway_key.len == 0) {
             std.log.warn("gateway_key is empty: authentication is disabled", .{});
         }
 
@@ -243,7 +246,7 @@ pub const Server = struct {
                 return;
             }
             if (std.mem.startsWith(u8, path, "/api/providers/")) {
-                outcome.status = self.handleProvider(request, arena, path["/api/providers/".len..]) catch statusAfterError(request, 500);
+                outcome.status = self.handleProviderRoute(request, arena, path["/api/providers/".len..]) catch statusAfterError(request, 500);
                 return;
             }
             if (std.mem.eql(u8, path, "/api/groups")) {
@@ -327,9 +330,9 @@ pub const Server = struct {
     }
 
     fn authorized(self: *Server, request: *const std.http.Server.Request) bool {
-        if (self.config.gateway_key.len == 0) return true;
+        if (self.config_store.load().gateway_key.len == 0) return true;
         const presented = util.presentedKey(request) orelse return false;
-        return util.eqlConstantTime(presented, self.config.gateway_key);
+        return util.eqlConstantTime(presented, self.config_store.load().gateway_key);
     }
 
     fn readBody(
@@ -342,7 +345,7 @@ pub const Server = struct {
 
         var buffer: [16 * 1024]u8 = undefined;
         const reader = try request.readerExpectContinue(&buffer);
-        return try reader.allocRemaining(arena, .limited(self.config.max_body_bytes));
+        return try reader.allocRemaining(arena, .limited(self.config_store.load().max_body_bytes));
     }
 
     fn respondModels(
@@ -356,16 +359,16 @@ pub const Server = struct {
         try appendModel(arena, &models, "claude/cab/auto");
         try appendModel(arena, &models, "auto");
 
-        for (self.config.routes) |route| {
+        for (self.config_store.load().routes) |route| {
             try appendModel(arena, &models, route.name);
             try appendModel(arena, &models, route.model);
         }
-        for (self.config.groups) |group| {
+        for (self.config_store.load().groups) |group| {
             if (!group.enabled) continue;
             try appendModel(arena, &models, group.id);
             try appendModel(arena, &models, group.name);
         }
-        for (self.config.providers) |provider| {
+        for (self.config_store.load().providers) |provider| {
             if (!provider.enabled) continue;
             for (provider.models) |model| {
                 try appendModel(arena, &models, model);
@@ -373,11 +376,11 @@ pub const Server = struct {
         }
         // Magpie's found groups: a model more than one provider serves is
         // also asked as auto/<model>.
-        for (self.config.providers) |provider| {
+        for (self.config_store.load().providers) |provider| {
             if (!provider.enabled) continue;
             for (provider.models) |model| {
                 var servers: usize = 0;
-                for (self.config.providers) |other| {
+                for (self.config_store.load().providers) |other| {
                     if (!other.enabled) continue;
                     for (other.models) |candidate| {
                         if (std.mem.eql(u8, candidate, model)) {
@@ -402,18 +405,199 @@ pub const Server = struct {
     }
 
     fn handleProviders(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (request.head.method == .POST) return self.handleProviderCreate(request, arena);
         if (request.head.method != .GET and request.head.method != .HEAD) {
-            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
+            util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET or POST");
             return 405;
         }
         var providers = std.ArrayList(ProviderView).empty;
-        for (self.config.providers) |provider| {
+        for (self.config_store.load().providers) |provider| {
             try providers.append(arena, try providerView(arena, provider));
         }
         const out = struct { providers: []const ProviderView }{ .providers = providers.items };
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
         try util.respondJson(request, .ok, body);
         return 200;
+    }
+
+    fn handleProviderRoute(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        return switch (request.head.method) {
+            .GET, .HEAD => self.handleProvider(request, arena, id),
+            .PUT => self.handleProviderPut(request, arena, id),
+            .DELETE => self.handleProviderDelete(request, arena, id),
+            else => {
+                util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET, PUT, or DELETE");
+                return 405;
+            },
+        };
+    }
+
+    fn handleProviderCreate(self: *Server, request: *std.http.Server.Request, arena: std.mem.Allocator) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "failed to read body");
+            return 400;
+        };
+        const value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{
+            .parse_numbers = false,
+        }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = ir.asObject(value) orelse {
+            util.respondError(request, .bad_request, "invalid_request_error", "provider must be a JSON object");
+            return 400;
+        };
+        const id = ir.getString(object, "id");
+        if (id.len == 0) {
+            util.respondError(request, .bad_request, "invalid_request_error", "provider id is required");
+            return 400;
+        }
+
+        var doc = try self.currentDoc(arena);
+        var providers = try providerArray(arena, &doc);
+        for (providers.items) |item| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                util.respondError(request, .conflict, "conflict_error", "provider already exists");
+                return 409;
+            }
+        }
+        try providers.append(value);
+        try doc.object.put(arena, "providers", .{ .array = providers });
+
+        const config = self.saveDoc(arena, doc) catch |err| {
+            return writeError(request, err);
+        };
+        _ = config;
+        const provider = config_mod.findProvider(self.config_store.load(), id) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "provider not found after save");
+            return 500;
+        };
+        const out = try providerView(arena, provider.*);
+        try util.respondJson(request, .created, try std.json.Stringify.valueAlloc(arena, out, .{}));
+        return 201;
+    }
+
+    fn handleProviderPut(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        const body = self.readBody(request, arena) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "failed to read body");
+            return 400;
+        };
+        var value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{
+            .parse_numbers = false,
+        }) catch {
+            util.respondError(request, .bad_request, "invalid_request_error", "invalid JSON");
+            return 400;
+        };
+        const object = switch (value) {
+            .object => |*obj| obj,
+            else => {
+                util.respondError(request, .bad_request, "invalid_request_error", "provider must be a JSON object");
+                return 400;
+            },
+        };
+        try object.put(arena, "id", .{ .string = id });
+
+        var doc = try self.currentDoc(arena);
+        var providers = try providerArray(arena, &doc);
+        var found = false;
+        for (providers.items, 0..) |item, index| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                providers.items[index] = value;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            util.respondError(request, .not_found, "not_found_error", "provider not found");
+            return 404;
+        }
+        try doc.object.put(arena, "providers", .{ .array = providers });
+
+        const config = self.saveDoc(arena, doc) catch |err| {
+            return writeError(request, err);
+        };
+        _ = config;
+        const provider = config_mod.findProvider(self.config_store.load(), id) orelse {
+            util.respondError(request, .internal_server_error, "api_error", "provider not found after save");
+            return 500;
+        };
+        const out = try providerView(arena, provider.*);
+        try util.respondJson(request, .ok, try std.json.Stringify.valueAlloc(arena, out, .{}));
+        return 200;
+    }
+
+    fn handleProviderDelete(
+        self: *Server,
+        request: *std.http.Server.Request,
+        arena: std.mem.Allocator,
+        id: []const u8,
+    ) !u16 {
+        if (!self.config_store.writable) {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            return 409;
+        }
+        var doc = try self.currentDoc(arena);
+        var providers = try providerArray(arena, &doc);
+        var found = false;
+        for (providers.items, 0..) |item, index| {
+            if (item == .object and std.mem.eql(u8, ir.getString(item.object, "id"), id)) {
+                _ = providers.orderedRemove(index);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            util.respondError(request, .not_found, "not_found_error", "provider not found");
+            return 404;
+        }
+        try doc.object.put(arena, "providers", .{ .array = providers });
+
+        _ = self.saveDoc(arena, doc) catch |err| {
+            return writeError(request, err);
+        };
+        const body = try std.fmt.allocPrint(arena, "{{\"deleted\":true,\"id\":\"{s}\"}}", .{id});
+        try util.respondJson(request, .ok, body);
+        return 200;
+    }
+
+    fn currentDoc(self: *Server, arena: std.mem.Allocator) !std.json.Value {
+        const json = try std.json.Stringify.valueAlloc(arena, self.config_store.load().*, .{});
+        return std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{
+            .parse_numbers = false,
+        }) catch error.InvalidJson;
+    }
+
+    fn saveDoc(self: *Server, arena: std.mem.Allocator, doc: std.json.Value) !*const config_mod.Config {
+        const json = try std.json.Stringify.valueAlloc(arena, doc, .{});
+        const parsed = config_mod.parse(self.config_store.allocator, json) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidConfig,
+        };
+        // `Parsed.value` lives inside the local `Parsed`; the store needs a
+        // heap-stable Config. Its strings stay in the parsed arena, which is
+        // intentionally kept for process life.
+        const snapshot = self.config_store.allocator.create(config_mod.Config) catch return error.OutOfMemory;
+        snapshot.* = parsed.value;
+        try self.config_store.replace(snapshot, json);
+        return snapshot;
     }
 
     fn handleProvider(
@@ -426,7 +610,7 @@ pub const Server = struct {
             util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
             return 405;
         }
-        const provider = config_mod.findProvider(self.config, id) orelse {
+        const provider = config_mod.findProvider(self.config_store.load(), id) orelse {
             util.respondError(request, .not_found, "not_found_error", "provider not found");
             return 404;
         };
@@ -442,7 +626,7 @@ pub const Server = struct {
             return 405;
         }
         var groups = std.ArrayList(GroupView).empty;
-        for (self.config.groups) |group| {
+        for (self.config_store.load().groups) |group| {
             try groups.append(arena, groupView(group));
         }
         const out = struct { groups: []const GroupView }{ .groups = groups.items };
@@ -461,7 +645,7 @@ pub const Server = struct {
             util.respondError(request, .method_not_allowed, "invalid_request_error", "expected GET");
             return 405;
         }
-        const group = config_mod.findGroup(self.config, id) orelse {
+        const group = config_mod.findGroup(self.config_store.load(), id) orelse {
             util.respondError(request, .not_found, "not_found_error", "group not found");
             return 404;
         };
@@ -477,7 +661,7 @@ pub const Server = struct {
             return 405;
         }
         var routes = std.ArrayList(RouteView).empty;
-        for (self.config.routes) |route| {
+        for (self.config_store.load().routes) |route| {
             try routes.append(arena, .{
                 .name = route.name,
                 .provider = route.provider,
@@ -499,12 +683,12 @@ pub const Server = struct {
             return 405;
         }
         const out = GatewayView{
-            .host = self.config.host,
-            .port = self.config.port,
+            .host = self.config_store.load().host,
+            .port = self.config_store.load().port,
             .version = version,
-            .providers = self.config.providers.len,
-            .groups = self.config.groups.len,
-            .routes = self.config.routes.len,
+            .providers = self.config_store.load().providers.len,
+            .groups = self.config_store.load().groups.len,
+            .routes = self.config_store.load().routes.len,
         };
         const body = try std.json.Stringify.valueAlloc(arena, out, .{});
         try util.respondJson(request, .ok, body);
@@ -585,7 +769,7 @@ pub const Server = struct {
 
         var active_providers: i64 = 0;
         var active_models: i64 = 0;
-        for (self.config.providers) |provider| {
+        for (self.config_store.load().providers) |provider| {
             if (!provider.enabled) continue;
             if (provider.api_key.len == 0 and !std.mem.eql(u8, provider.id, "provider-ollama")) continue;
             active_providers += 1;
@@ -639,6 +823,32 @@ fn groupView(group: config_mod.Group) GroupView {
         .weights = group.weights,
         .pick = group.pick,
         .enabled = group.enabled,
+    };
+}
+
+fn providerArray(arena: std.mem.Allocator, doc: *std.json.Value) !std.json.Array {
+    if (doc.* == .object) {
+        if (doc.object.get("providers")) |value| {
+            if (value == .array) return value.array;
+        }
+    }
+    return std.json.Array.init(arena);
+}
+
+fn writeError(request: *std.http.Server.Request, err: anyerror) u16 {
+    return switch (err) {
+        error.ReadOnly => blk: {
+            util.respondError(request, .conflict, "read_only", "config is read-only");
+            break :blk 409;
+        },
+        error.InvalidConfig => blk: {
+            util.respondError(request, .bad_request, "invalid_config", "config validation failed");
+            break :blk 400;
+        },
+        else => blk: {
+            util.respondError(request, .internal_server_error, "api_error", "failed to save config");
+            break :blk 500;
+        },
     };
 }
 

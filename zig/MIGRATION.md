@@ -22,7 +22,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | groups | `internal/provider/group.go` | members, nesting, manual/ordered/weighted; match/off; routing modes pending |
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
-| management API | `internal/gui` | read-only providers/groups/routes/gateway |
+| management API | `internal/gui` | provider CRUD + persistence/hot reload; groups/routes read-only |
 | CLI | `internal/cli` | `--config`, `--magpie`, `--init`, run; read-only `providers`/`groups`/`routes`/`gateway` |
 | GUI (Wails) | `internal/gui` | not ported; decision pending |
 | plugins / MCP / artifacts | `internal/plugin`, `internal/artifact` | not ported |
@@ -45,7 +45,8 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 2. Gemini endpoint selection and native Gemini protocol.
 3. Group routing modes (`smart`/`rotate`/`usage`/`weight`/`drain`),
    `sink`, `firstToken`, `patience`, rules/classifier, affinity.
-4. Persist providers/groups atomically; hot reload; CRUD API.
+4. Provider CRUD and atomic persistence/hot reload are done; groups/routes
+   CRUD next.
 5. Differential harness: build Magpie with Go 1.26.8, replay recorded
    requests against both binaries, normalize SSE/usage/error shapes.
 6. Protocol parity: Gemini, full Responses events, error event shapes,

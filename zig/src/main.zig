@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const config_mod = @import("config.zig");
+const config_store_mod = @import("config_store.zig");
 const gateway_mod = @import("gateway.zig");
 const magpie_config = @import("magpie_config.zig");
 const server_mod = @import("server.zig");
@@ -119,6 +120,14 @@ pub fn main(init: std.process.Init) !void {
     }
     const config = &config_storage;
 
+    var config_store = config_store_mod.Store.init(
+        io,
+        allocator,
+        if (magpie_path == null) path else "",
+        config,
+        magpie_path == null,
+    );
+
     if (host_override) |host| config.host = host;
     if (port_override) |port| config.port = port;
 
@@ -153,8 +162,9 @@ pub fn main(init: std.process.Init) !void {
         .io = io,
         .allocator = allocator,
         .config = config,
-        .gateway = gateway_mod.Gateway.init(allocator, io, config, &client),
+        .gateway = gateway_mod.Gateway.init(allocator, io, &config_store, &client),
         .store = store,
+        .config_store = &config_store,
     };
     try server.run();
 }
@@ -275,6 +285,7 @@ fn usageError(message: []const u8) error{InvalidArguments} {
 
 test {
     _ = @import("config.zig");
+    _ = @import("config_store.zig");
     _ = @import("health.zig");
     _ = @import("key_health.zig");
     _ = @import("magpie_config.zig");
