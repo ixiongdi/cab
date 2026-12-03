@@ -19,7 +19,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | --- | --- | --- |
 | providers.json reader | `internal/provider/provider.go` | providers, multi-endpoint, multi-key, groups, baseAPI |
 | providers / keys / accounts | `internal/provider/keys.go`, `account.go` | keys parsed; rotate/order/weight; per-key cooldown; accounts pending |
-| groups | `internal/provider/group.go` | members, nesting, manual/ordered/weighted; match/off; patience approximated |
+| groups | `internal/provider/group.go` | members, nesting, manual/ordered/weighted; match/off; patience; firstToken (passthrough) |
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
 | management API | `internal/gui` | provider/group/route CRUD + persistence/hot reload |

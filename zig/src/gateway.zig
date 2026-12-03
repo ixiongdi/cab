@@ -195,6 +195,7 @@ pub const Gateway = struct {
         const max_attempts = @max(1, config.max_attempts);
         const selected_group = requestedGroup(config, requested_model);
         const patience_attempts = if (selected_group) |group| @min(group.patience, 60) else 0;
+        const first_token = if (selected_group) |group| group.first_token else 0;
         const total_attempts = @min(max_attempts + patience_attempts, 120);
         var last_status: u16 = 502;
         var last_message: []const u8 = "upstream failed";
@@ -234,7 +235,7 @@ pub const Gateway = struct {
                 if (affinity_pin) |pin| pin.key_hash else 0,
             );
             const result: Attempt = if (client == upstream_protocol)
-                attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, arena)
+                attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, first_token, arena)
             else
                 attemptTranslated(self, req, parsed_value, candidate, client, upstream_protocol, is_stream, body.len, headers, key, arena);
 
@@ -300,11 +301,34 @@ pub const Gateway = struct {
         selection: Selection,
         is_stream: bool,
         bytes_in: usize,
+        first_token: u32,
         arena: std.mem.Allocator,
-    ) Outcome {
-        _ = self;
-
+    ) Attempt {
         const status_code: u16 = @intCast(@backingInt(status));
+
+        var transfer_buffer: [16 * 1024]u8 = undefined;
+        const reader = response.reader(&transfer_buffer);
+        var first_chunk: [16 * 1024]u8 = undefined;
+        var first_n: usize = 0;
+
+        // For a group with firstToken, wait for the upstream's first byte
+        // before sending downstream headers, so a timeout can still move to
+        // the next candidate with a clean reply.
+        if (first_token > 0) {
+            const stream = &(response.request.connection orelse {
+                return .{ .retry = .{ .status = 502, .message = "upstream connection unavailable" } };
+            }).stream_reader.stream;
+            const guard = FirstByteGuard.start(self.io, arena, stream, first_token) catch null;
+            first_n = reader.readSliceShort(&first_chunk) catch |err| {
+                const expired = if (guard) |g| g.finish() else false;
+                std.log.debug("upstream first token failed: {t}", .{err});
+                return .{ .retry = .{
+                    .status = 502,
+                    .message = if (expired) "upstream first token timeout" else "upstream stream failed",
+                } };
+            };
+            if (guard) |g| _ = g.finish();
+        }
 
         var header_storage: [5]std.http.Header = undefined;
         header_storage[0] = .{ .name = "content-type", .value = content_type };
@@ -321,13 +345,21 @@ pub const Gateway = struct {
             },
         }) catch |err| {
             std.log.debug("downstream streaming head failed: {t}", .{err});
-            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
+            return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in } };
         };
 
-        var transfer_buffer: [16 * 1024]u8 = undefined;
-        const reader = response.reader(&transfer_buffer);
         var chunk: [16 * 1024]u8 = undefined;
         var usage_parser: usage_mod.StreamParser = .{};
+
+        if (first_n > 0) {
+            usage_parser.feed(arena, first_chunk[0..first_n]);
+            body_writer.writer.writeAll(first_chunk[0..first_n]) catch {
+                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
+            };
+            body_writer.flush() catch {
+                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
+            };
+        }
 
         while (true) {
             const n = reader.readSliceShort(&chunk) catch |err| {
@@ -338,16 +370,15 @@ pub const Gateway = struct {
 
             usage_parser.feed(arena, chunk[0..n]);
             body_writer.writer.writeAll(chunk[0..n]) catch {
-                // Downstream went away; stop pulling from upstream.
-                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
+                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
             };
             body_writer.flush() catch {
-                return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
+                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
             };
         }
 
         body_writer.end() catch {};
-        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
+        return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
     }
 };
 
@@ -385,6 +416,71 @@ fn bodyWithModel(arena: std.mem.Allocator, root: std.json.Value, model: []const 
     return ir.stringify(arena, .{ .object = object });
 }
 
+const FirstByteGuard = struct {
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    stream: *const std.Io.net.Stream,
+    mutex: std.Io.Mutex = .init,
+    cond: std.Io.Condition = .init,
+    done: bool = false,
+    expired: bool = false,
+    thread: std.Thread,
+
+    fn start(
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        stream: *const std.Io.net.Stream,
+        seconds: u32,
+    ) !*FirstByteGuard {
+        const guard = try allocator.create(FirstByteGuard);
+        guard.* = .{
+            .io = io,
+            .allocator = allocator,
+            .stream = stream,
+            .thread = undefined,
+        };
+        guard.thread = std.Thread.spawn(.{}, wait, .{ guard, seconds }) catch |err| {
+            allocator.destroy(guard);
+            return err;
+        };
+        return guard;
+    }
+
+    fn wait(guard: *FirstByteGuard, seconds: u32) void {
+        guard.mutex.lock(guard.io) catch return;
+        if (!guard.done) {
+            guard.cond.waitTimeout(guard.io, &guard.mutex, .{
+                .duration = .{
+                    .raw = std.Io.Duration.fromSeconds(seconds),
+                    .clock = .awake,
+                },
+            }) catch |err| {
+                if (err == error.Timeout and !guard.done) {
+                    guard.expired = true;
+                    guard.stream.shutdown(guard.io, .both) catch {};
+                }
+            };
+        }
+        guard.mutex.unlock(guard.io);
+    }
+
+    fn finish(guard: *FirstByteGuard) bool {
+        guard.mutex.lock(guard.io) catch {
+            guard.thread.join();
+            const expired = guard.expired;
+            guard.allocator.destroy(guard);
+            return expired;
+        };
+        guard.done = true;
+        guard.cond.signal(guard.io);
+        guard.mutex.unlock(guard.io);
+        guard.thread.join();
+        const expired = guard.expired;
+        guard.allocator.destroy(guard);
+        return expired;
+    }
+};
+
 fn attemptSame(
     gateway: *Gateway,
     req: *std.http.Server.Request,
@@ -397,6 +493,7 @@ fn attemptSame(
     is_stream: bool,
     headers: util.HeaderSnapshot,
     key: []const u8,
+    first_token: u32,
     arena: std.mem.Allocator,
 ) Attempt {
     var upstream_body = body;
@@ -460,7 +557,7 @@ fn attemptSame(
         if (is_stream) "text/event-stream" else "application/json";
 
     if (is_stream or std.mem.startsWith(u8, content_type, "text/event-stream")) {
-        return .{ .done = gateway.streamUpstream(req, &response, util.statusFromCode(status_code), content_type, selection, is_stream, body.len, arena) };
+        return gateway.streamUpstream(req, &response, util.statusFromCode(status_code), content_type, selection, is_stream, body.len, first_token, arena);
     }
 
     const upstream_response_body = readUpstreamBody(gateway, &response, arena) catch |err| {
