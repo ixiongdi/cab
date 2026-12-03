@@ -1,0 +1,205 @@
+//! Runtime configuration for the Zig gateway.
+//!
+//! Pure std.json: no external dependencies. The config lives outside the
+//! repository (default `~/.cabz/config.json`) because it contains API keys.
+
+const std = @import("std");
+
+pub const ProviderKind = enum {
+    /// Anthropic Messages API (`/v1/messages`).
+    anthropic,
+    /// OpenAI Chat Completions API (`/v1/chat/completions`).
+    openai,
+    /// OpenAI Responses API (`/v1/responses`).
+    openai_responses,
+};
+
+pub const Auth = enum {
+    /// Pick based on provider kind: x-api-key for Anthropic, bearer for OpenAI.
+    auto,
+    x_api_key,
+    bearer,
+};
+
+pub const Header = struct {
+    name: []const u8,
+    value: []const u8,
+};
+
+pub const Provider = struct {
+    id: []const u8 = "",
+    kind: ProviderKind = .anthropic,
+    base_url: []const u8 = "",
+    api_key: []const u8 = "",
+    auth: Auth = .auto,
+    models: []const []const u8 = &.{},
+    /// Extra upstream headers, e.g. anthropic-beta.
+    headers: []const Header = &.{},
+    enabled: bool = true,
+};
+
+pub const Route = struct {
+    /// Name the agent asks for (e.g. `auto`, `claude/cab/auto`).
+    name: []const u8 = "auto",
+    /// Provider id from `providers`.
+    provider: []const u8,
+    /// Upstream model id.
+    model: []const u8,
+};
+
+pub const Config = struct {
+    host: []const u8 = "127.0.0.1",
+    port: u16 = 3125,
+    /// When empty, auth is disabled (local development only).
+    gateway_key: []const u8 = "",
+    /// Directory for request logs. Empty means "next to the config file".
+    log_dir: []const u8 = "",
+    max_body_bytes: usize = 100 * 1024 * 1024,
+    providers: []const Provider = &.{},
+    routes: []const Route = &.{},
+};
+
+pub const ParseError = error{
+    ConfigTooLarge,
+    OutOfMemory,
+    InvalidJson,
+};
+
+/// Parse and validate a config document. The returned `Parsed` owns all
+/// strings; keep it alive for as long as the config is used.
+pub fn parse(
+    allocator: std.mem.Allocator,
+    data: []const u8,
+) !std.json.Parsed(Config) {
+    var parsed = std.json.parseFromSlice(Config, allocator, data, .{
+        .ignore_unknown_fields = true,
+        .allocate = .alloc_always,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidJson,
+    };
+    errdefer parsed.deinit();
+    try validate(&parsed.value);
+    return parsed;
+}
+
+/// Load and parse a config file. Caller owns the returned `Parsed`.
+pub fn load(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+) !std.json.Parsed(Config) {
+    const data = std.Io.Dir.cwd().readFileAlloc(
+        io,
+        path,
+        allocator,
+        .limited(8 * 1024 * 1024),
+    ) catch |err| switch (err) {
+        error.StreamTooLong => return error.ConfigTooLarge,
+        else => return err,
+    };
+    defer allocator.free(data);
+    return parse(allocator, data);
+}
+
+fn validate(config: *const Config) !void {
+    if (config.port == 0) return error.InvalidJson;
+    if (config.host.len == 0) return error.InvalidJson;
+
+    for (config.providers) |provider| {
+        if (provider.id.len == 0) return error.InvalidJson;
+        if (!std.mem.startsWith(u8, provider.base_url, "http://") and
+            !std.mem.startsWith(u8, provider.base_url, "https://"))
+        {
+            return error.InvalidJson;
+        }
+    }
+
+    for (config.routes) |route| {
+        if (route.model.len == 0) return error.InvalidJson;
+        _ = findProvider(config, route.provider) orelse return error.InvalidJson;
+    }
+}
+
+pub fn findProvider(config: *const Config, id: []const u8) ?*const Provider {
+    for (config.providers) |*provider| {
+        if (std.mem.eql(u8, provider.id, id)) return provider;
+    }
+    return null;
+}
+
+pub fn findRoute(config: *const Config, name: []const u8) ?*const Route {
+    for (config.routes) |*route| {
+        if (std.mem.eql(u8, route.name, name)) return route;
+    }
+    return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Tests
+// ─────────────────────────────────────────────────────────────────────────
+
+const testing = std.testing;
+
+test "parse minimal config" {
+    var parsed = try parse(testing.allocator,
+        \\{"providers":[{"id":"p","base_url":"https://example.com","api_key":"k"}]}
+    );
+    defer parsed.deinit();
+
+    const config = &parsed.value;
+    try testing.expectEqual(@as(u16, 3125), config.port);
+    try testing.expectEqualStrings("127.0.0.1", config.host);
+    try testing.expectEqual(@as(usize, 1), config.providers.len);
+    try testing.expectEqualStrings("p", config.providers[0].id);
+    try testing.expectEqual(ProviderKind.anthropic, config.providers[0].kind);
+    try testing.expect(config.providers[0].enabled);
+}
+
+test "parse full config with routes and unknown fields" {
+    var parsed = try parse(testing.allocator,
+        \\{
+        \\  "host": "127.0.0.1",
+        \\  "port": 4000,
+        \\  "gateway_key": "secret",
+        \\  "max_body_bytes": 1234,
+        \\  "future_field": {"ignored": true},
+        \\  "providers": [{
+        \\    "id": "up",
+        \\    "kind": "openai",
+        \\    "base_url": "https://example.com/v1",
+        \\    "api_key": "sk-x",
+        \\    "auth": "bearer",
+        \\    "models": ["gpt-4o"],
+        \\    "headers": [{"name":"x-test","value":"1"}]
+        \\  }],
+        \\  "routes": [{"name":"auto","provider":"up","model":"gpt-4o"}]
+        \\}
+    );
+    defer parsed.deinit();
+
+    const config = &parsed.value;
+    try testing.expectEqual(@as(u16, 4000), config.port);
+    try testing.expectEqualStrings("secret", config.gateway_key);
+    try testing.expectEqual(@as(usize, 1234), config.max_body_bytes);
+    try testing.expectEqual(ProviderKind.openai, config.providers[0].kind);
+    try testing.expectEqual(Auth.bearer, config.providers[0].auth);
+    try testing.expectEqualStrings("gpt-4o", config.providers[0].models[0]);
+    try testing.expectEqualStrings("x-test", config.providers[0].headers[0].name);
+    try testing.expectEqualStrings("auto", config.routes[0].name);
+}
+
+test "reject invalid provider url" {
+    try testing.expectError(error.InvalidJson, parse(testing.allocator,
+        \\{"providers":[{"id":"p","base_url":"example.com"}]}
+    ));
+}
+
+test "reject route with unknown provider" {
+    try testing.expectError(error.InvalidJson, parse(testing.allocator,
+        \\{
+        \\  "providers":[{"id":"p","base_url":"https://example.com"}],
+        \\  "routes":[{"name":"auto","provider":"missing","model":"m"}]
+        \\}
+    ));
+}

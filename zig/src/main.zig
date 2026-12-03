@@ -1,0 +1,176 @@
+//! cabz — a pure-Zig, zero-dependency CAB gateway MVP.
+//!
+//! Usage:
+//!   cabz [--config PATH] [--host ADDR] [--port N]
+//!   cabz --init [--config PATH]
+//!   cabz --help | --version
+
+const std = @import("std");
+const config_mod = @import("config.zig");
+const gateway_mod = @import("gateway.zig");
+const logger_mod = @import("logger.zig");
+const server_mod = @import("server.zig");
+
+const version = server_mod.version;
+
+const example_config =
+    \\{
+    \\  "host": "127.0.0.1",
+    \\  "port": 3125,
+    \\  "gateway_key": "",
+    \\  "log_dir": "",
+    \\  "providers": [
+    \\    {
+    \\      "id": "anthropic",
+    \\      "kind": "anthropic",
+    \\      "base_url": "https://api.anthropic.com",
+    \\      "api_key": "REPLACE_ME",
+    \\      "auth": "auto",
+    \\      "models": ["claude-sonnet-4-5"]
+    \\    }
+    \\  ],
+    \\  "routes": [
+    \\    { "name": "auto", "provider": "anthropic", "model": "claude-sonnet-4-5" }
+    \\  ]
+    \\}
+    \\
+;
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const allocator = init.gpa;
+    const arena = init.arena.allocator();
+
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
+    defer args.deinit();
+    _ = args.next(); // executable
+
+    var config_path: ?[]const u8 = null;
+    var host_override: ?[]const u8 = null;
+    var port_override: ?u16 = null;
+    var do_init = false;
+
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+            try printHelp(io);
+            return;
+        } else if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) {
+            try std.Io.File.stdout().writeStreamingAll(io, "cabz " ++ version ++ "\n");
+            return;
+        } else if (std.mem.eql(u8, arg, "--init")) {
+            do_init = true;
+        } else if (std.mem.eql(u8, arg, "--config")) {
+            config_path = args.next() orelse return usageError("--config requires a path");
+        } else if (std.mem.eql(u8, arg, "--host")) {
+            host_override = args.next() orelse return usageError("--host requires an address");
+        } else if (std.mem.eql(u8, arg, "--port")) {
+            const value = args.next() orelse return usageError("--port requires a number");
+            port_override = std.fmt.parseInt(u16, value, 10) catch
+                return usageError("--port must be an integer between 1 and 65535");
+        } else {
+            return usageError("unknown argument");
+        }
+    }
+
+    const path = config_path orelse try defaultConfigPath(arena, init);
+
+    if (do_init) {
+        try writeExampleConfig(io, path);
+        std.log.info("wrote {s}", .{path});
+        return;
+    }
+
+    var parsed = config_mod.load(allocator, io, path) catch |err| {
+        std.log.err("cannot load config {s}: {t}", .{ path, err });
+        std.log.err("create one with: cabz --init --config {s}", .{path});
+        std.process.exit(1);
+    };
+    defer parsed.deinit();
+    const config = &parsed.value;
+
+    if (host_override) |host| config.host = host;
+    if (port_override) |port| config.port = port;
+
+    const log_dir = if (config.log_dir.len > 0)
+        config.log_dir
+    else
+        try defaultLogDir(arena, init);
+
+    var logger = logger_mod.Logger.init(io, allocator, log_dir);
+    defer logger.deinit();
+
+    var client: std.http.Client = .{
+        .allocator = allocator,
+        .io = io,
+    };
+    defer client.deinit();
+    std.http.Client.initDefaultProxies(&client, arena, init.environ_map) catch |err| {
+        std.log.warn("proxy environment ignored: {t}", .{err});
+    };
+
+    var server = server_mod.Server{
+        .io = io,
+        .allocator = allocator,
+        .config = config,
+        .gateway = gateway_mod.Gateway.init(allocator, config, &client),
+        .logger = &logger,
+    };
+    try server.run();
+}
+
+fn defaultConfigPath(arena: std.mem.Allocator, init: std.process.Init) ![]const u8 {
+    const home = init.environ_map.get("USERPROFILE") orelse
+        init.environ_map.get("HOME") orelse ".";
+    return std.fmt.allocPrint(arena, "{s}/.cabz/config.json", .{home});
+}
+
+fn defaultLogDir(arena: std.mem.Allocator, init: std.process.Init) ![]const u8 {
+    const home = init.environ_map.get("USERPROFILE") orelse
+        init.environ_map.get("HOME") orelse ".";
+    return std.fmt.allocPrint(arena, "{s}/.cabz/logs", .{home});
+}
+
+fn writeExampleConfig(io: std.Io, path: []const u8) !void {
+    const dir_path = std.fs.path.dirname(path) orelse ".";
+    try std.Io.Dir.cwd().createDirPath(io, dir_path);
+
+    var file = try std.Io.Dir.createFileAbsolute(io, path, .{ .exclusive = true });
+    defer file.close(io);
+    try file.writeStreamingAll(io, example_config);
+}
+
+fn printHelp(io: std.Io) !void {
+    try std.Io.File.stdout().writeStreamingAll(io,
+        \\cabz — pure-Zig CAB gateway
+        \\
+        \\Usage:
+        \\  cabz [--config PATH] [--host ADDR] [--port N]
+        \\  cabz --init [--config PATH]
+        \\  cabz --version
+        \\
+        \\Options:
+        \\  --config PATH   Config file (default: ~/.cabz/config.json)
+        \\  --host ADDR     Override bind address
+        \\  --port N        Override bind port
+        \\  --init          Write an example config and exit
+        \\  -h, --help      Show this help
+        \\  -V, --version   Show version
+        \\
+        \\The gateway speaks the Anthropic Messages, OpenAI Chat Completions,
+        \\and OpenAI Responses protocols. Zero third-party dependencies.
+        \\
+    );
+}
+
+fn usageError(message: []const u8) error{InvalidArguments} {
+    std.log.err("{s}; see cabz --help", .{message});
+    std.process.exit(2);
+}
+
+test {
+    _ = @import("config.zig");
+    _ = @import("gateway.zig");
+    _ = @import("logger.zig");
+    _ = @import("server.zig");
+    _ = @import("util.zig");
+}
