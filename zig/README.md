@@ -39,6 +39,10 @@ Claude Code: CAB ok
 
 # OpenAI Chat 客户端 → OpenAI Responses 上游
 非流式：content="RESP up ok"；流式：chat.completion.chunk + [DONE]
+
+# fallback / retry
+primary=错误端口, fallback=真实上游: 200，x-cab-provider=good
+429 + Retry-After: 1: 客户端只收到最终 200/SSE，latency≈1000ms
 ```
 
 ## 已实现
@@ -58,6 +62,7 @@ Claude Code: CAB ok
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
+| 上游重试 / fallback 链 / provider 冷却 | ✅ |
 | 按天 JSONL 请求日志 + 启动回放 + 保留天数 | ✅ |
 | `/api/logs`（过滤/分页/清空） | ✅ |
 | `/api/usage/summary`（day/week/month/all） | ✅ |
@@ -93,6 +98,8 @@ zig build test
   "gateway_key": "本地网关密钥",
   "log_dir": "",
   "log_retention_days": 30,
+  "max_attempts": 3,
+  "fallback_cooldown_seconds": 60,
   "max_body_bytes": 104857600,
   "providers": [
     {
@@ -107,7 +114,12 @@ zig build test
     }
   ],
   "routes": [
-    {"name": "auto", "provider": "anthropic", "model": "claude-sonnet-4-5"}
+    {
+      "name": "auto",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "fallback": []
+    }
   ]
 }
 ```
@@ -120,6 +132,9 @@ zig build test
   显式模型按 route 名 → provider 模型 → `provider-id/model` 前缀 → 单 provider 直通依次匹配。
 - 网关认证对 `/v1/*` 生效；`/health` 与管理 API 不鉴权（仅监听本机）。
 - `log_retention_days`：启动/换日时删除更早的每日日志文件；`0` 表示永久保留。
+- `routes[].fallback`：主候选返回可重试失败后按顺序尝试；可跨协议（例如 Anthropic → Chat）。
+- `max_attempts`：单请求最多上游尝试次数（1 关闭重试）。
+- `fallback_cooldown_seconds`：可重试失败后 provider 冷却基数，失败次数越多冷却越长（上限 5×）。
 
 ## 管理 API
 
@@ -184,6 +199,7 @@ zig/
 │   ├── config.zig         # Config/Provider/Route + 校验
 │   ├── server.zig         # accept、路由、鉴权、/v1/models、管理 API
 │   ├── gateway.zig        # 模型选择、请求重写、上游代理、SSE 转发
+│   ├── health.zig         # provider 冷却/恢复
 │   ├── store.zig          # 按天 JSONL、启动回放、聚合、查询/保留
 │   ├── usage.zig          # JSON/SSE token 与成本提取
 │   ├── protocol/
@@ -210,6 +226,10 @@ zig/
    只有 `/v1/messages`、`/v1/chat/completions`、`/v1/responses` 会写请求日志。
 7. **用量提取**：非流式解析响应 JSON；流式逐行解析 `data:` 事件中的 `usage`，
    按字段取最大值合并（Anthropic 的 `message_start` + `message_delta`、OpenAI 末尾 usage）。
+8. **代理重试**（参考 Magpie 的 fallback 原则）：只在还没有向客户端写过响应时重试；
+   可重试状态包括 401/402/403/404/408/409/425/429/5xx；优先尝试 fallback，
+   429 的 `Retry-After` 会延长等待；失败的 provider 冷却后下次请求排到后面。
+   目前没有上游连接/首字节硬超时，客户端断开也只会终止正在写的流。
 
 ## 尚未实现（按优先级）
 
@@ -217,7 +237,8 @@ zig/
    日志量很大时可加聚合快照/压缩，避免启动回放变慢。
 2. **协议翻译细节**：Responses encrypted reasoning / custom tool / tool_search、
    工具结果图片、unsigned thinking 回放、厂商私有字段和完整的错误事件。
-3. **路由策略**：fallback、429/重试/退避、provider 健康、quota、cache affinity、请求整形。
+3. **路由策略（剩余）**：多 key/账号轮换、quota、cache affinity、请求整形、
+   上游连接/首字节超时。
 4. **管理 API 与前端**：`/api/providers`、`/api/routes`、dashboard、静态 UI。
 5. **Agent 配置写入**、catalog 同步、AA benchmark。
 6. **运行时健壮性**：连接数上限、超时、客户端断开取消、优雅退出、Windows 服务、自更新。

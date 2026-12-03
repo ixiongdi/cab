@@ -38,6 +38,11 @@ pub const Provider = struct {
     enabled: bool = true,
 };
 
+pub const Fallback = struct {
+    provider: []const u8,
+    model: []const u8,
+};
+
 pub const Route = struct {
     /// Name the agent asks for (e.g. `auto`, `claude/cab/auto`).
     name: []const u8 = "auto",
@@ -45,6 +50,8 @@ pub const Route = struct {
     provider: []const u8,
     /// Upstream model id.
     model: []const u8,
+    /// Tried in order when the primary answers a retryable failure.
+    fallback: []const Fallback = &.{},
 };
 
 pub const Config = struct {
@@ -56,6 +63,10 @@ pub const Config = struct {
     log_dir: []const u8 = "",
     /// Delete daily JSONL files older than this many days (0 = keep forever).
     log_retention_days: u32 = 30,
+    /// Upstream attempts per request, across the route's fallback list.
+    max_attempts: u32 = 3,
+    /// How long a provider rests after a retryable failure.
+    fallback_cooldown_seconds: u32 = 60,
     max_body_bytes: usize = 100 * 1024 * 1024,
     providers: []const Provider = &.{},
     routes: []const Route = &.{},
@@ -117,9 +128,14 @@ fn validate(config: *const Config) !void {
         }
     }
 
+    if (config.max_attempts == 0) return error.InvalidJson;
     for (config.routes) |route| {
         if (route.model.len == 0) return error.InvalidJson;
         _ = findProvider(config, route.provider) orelse return error.InvalidJson;
+        for (route.fallback) |fallback| {
+            if (fallback.model.len == 0) return error.InvalidJson;
+            _ = findProvider(config, fallback.provider) orelse return error.InvalidJson;
+        }
     }
 }
 
@@ -166,6 +182,8 @@ test "parse full config with routes and unknown fields" {
         \\  "gateway_key": "secret",
         \\  "max_body_bytes": 1234,
         \\  "log_retention_days": 7,
+        \\  "max_attempts": 2,
+        \\  "fallback_cooldown_seconds": 15,
         \\  "future_field": {"ignored": true},
         \\  "providers": [{
         \\    "id": "up",
@@ -186,6 +204,8 @@ test "parse full config with routes and unknown fields" {
     try testing.expectEqualStrings("secret", config.gateway_key);
     try testing.expectEqual(@as(usize, 1234), config.max_body_bytes);
     try testing.expectEqual(@as(u32, 7), config.log_retention_days);
+    try testing.expectEqual(@as(u32, 2), config.max_attempts);
+    try testing.expectEqual(@as(u32, 15), config.fallback_cooldown_seconds);
     try testing.expectEqual(ProviderKind.openai, config.providers[0].kind);
     try testing.expectEqual(Auth.bearer, config.providers[0].auth);
     try testing.expectEqualStrings("gpt-4o", config.providers[0].models[0]);

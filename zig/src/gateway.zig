@@ -7,6 +7,7 @@
 const std = @import("std");
 const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
+const health_mod = @import("health.zig");
 const chat_mod = @import("protocol/chat.zig");
 const ir = @import("protocol/ir.zig");
 const responses_mod = @import("protocol/responses.zig");
@@ -32,6 +33,17 @@ pub const Outcome = struct {
     usage: usage_mod.Usage = .{},
 };
 
+const RetryInfo = struct {
+    status: u16,
+    message: []const u8 = "upstream error",
+    retry_after_ms: i64 = 0,
+};
+
+const Attempt = union(enum) {
+    done: Outcome,
+    retry: RetryInfo,
+};
+
 pub const SelectError = error{
     NoProviders,
     ProviderDisabled,
@@ -40,19 +52,28 @@ pub const SelectError = error{
 
 pub const Gateway = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     config: *const Config,
     client: *std.http.Client,
+    health: health_mod.Health,
 
     pub fn init(
         allocator: std.mem.Allocator,
+        io: std.Io,
         config: *const Config,
         client: *std.http.Client,
     ) Gateway {
         return .{
             .allocator = allocator,
+            .io = io,
             .config = config,
             .client = client,
+            .health = health_mod.Health.init(io, allocator, config.fallback_cooldown_seconds),
         };
+    }
+
+    pub fn deinit(self: *Gateway) void {
+        self.health.deinit();
     }
 
     /// Handle `/v1/messages`, `/v1/chat/completions`, or `/v1/responses`.
@@ -65,15 +86,14 @@ pub const Gateway = struct {
         headers: util.HeaderSnapshot,
         arena: std.mem.Allocator,
     ) Outcome {
-        var parsed = std.json.parseFromSlice(std.json.Value, arena, body, .{
+        const parsed_value = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{
             .parse_numbers = false,
         }) catch {
             util.respondError(req, .bad_request, "invalid_request_error", "request body must be a JSON object");
             return .{ .status = 400, .bytes_in = body.len, .error_message = "request body must be a JSON object" };
         };
-        defer parsed.deinit();
 
-        const object = switch (parsed.value) {
+        const object = switch (parsed_value) {
             .object => |*obj| obj,
             else => {
                 util.respondError(req, .bad_request, "invalid_request_error", "request body must be a JSON object");
@@ -90,7 +110,7 @@ pub const Gateway = struct {
             else => false,
         } else false;
 
-        const selection = select(self.config, requested_model) catch |err| {
+        const primary = select(self.config, requested_model) catch |err| {
             const message = switch (err) {
                 error.NoProviders => "no enabled providers configured",
                 error.ProviderDisabled => "selected provider is disabled",
@@ -100,122 +120,106 @@ pub const Gateway = struct {
             return .{ .status = 404, .bytes_in = body.len, .error_message = message };
         };
 
+        const candidates = self.buildCandidates(arena, requested_model, primary) catch {
+            util.respondError(req, .internal_server_error, "api_error", "out of memory");
+            return .{ .status = 500, .bytes_in = body.len };
+        };
+        if (candidates.items.len == 0) {
+            util.respondError(req, .not_found, "model_not_found", "no enabled provider candidate");
+            return .{ .status = 404, .bytes_in = body.len, .error_message = "no enabled provider candidate" };
+        }
+
         const client_protocol = protocolForPath(path);
-        const upstream_protocol = protocolForKind(selection.provider.kind);
-        if (client_protocol != upstream_protocol) {
-            if (client_protocol == null or
-                !translatable(client_protocol.?, upstream_protocol) or
-                std.mem.eql(u8, path, "/v1/messages/count_tokens"))
+        const max_attempts = @max(1, self.config.max_attempts);
+        var last_status: u16 = 502;
+        var last_message: []const u8 = "upstream failed";
+        var last_selection = primary;
+        var previous: ?Selection = null;
+        var retry_after_ms: i64 = 0;
+        var attempt: u32 = 0;
+
+        while (attempt < max_attempts) : (attempt += 1) {
+            const candidate = candidates.items[attempt % candidates.items.len];
+            last_selection = candidate;
+
+            // Switching to another provider is immediate, as a fallback
+            // should be; only a retry of the same candidate waits (Magpie's
+            // 429 backoff, or the vendor's Retry-After).
+            if (attempt > 0 and previous != null and
+                previous.?.provider == candidate.provider and
+                std.mem.eql(u8, previous.?.model, candidate.model))
             {
-                util.respondError(
-                    req,
-                    .not_implemented,
-                    "not_implemented_error",
-                    "cross-protocol translation for this endpoint is not implemented",
-                );
-                return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len };
+                const delay = retryDelayMs(attempt, retry_after_ms);
+                std.Io.sleep(self.io, .fromMilliseconds(delay), .awake) catch {};
             }
-            return translate(
-                self,
-                req,
-                parsed.value,
-                selection,
-                client_protocol.?,
-                upstream_protocol,
-                is_stream,
-                body.len,
-                headers,
-                arena,
-            );
+
+            const upstream_protocol = protocolForKind(candidate.provider.kind);
+            const result: Attempt = if (client_protocol == null or client_protocol.? == upstream_protocol)
+                attemptSame(self, req, parsed_value, requested_model, candidate, path, body, is_stream, headers, arena)
+            else
+                attemptTranslated(self, req, parsed_value, candidate, client_protocol.?, upstream_protocol, is_stream, body.len, headers, arena);
+
+            switch (result) {
+                .done => |outcome| {
+                    self.health.recordSuccess(candidate.provider.id);
+                    return outcome;
+                },
+                .retry => |info| {
+                    self.health.recordFailure(candidate.provider.id, info.retry_after_ms);
+                    last_status = info.status;
+                    last_message = info.message;
+                    retry_after_ms = info.retry_after_ms;
+                },
+            }
+            previous = candidate;
         }
 
-        // Rewrite `model` to the concrete upstream id selected by the route.
-        // The rest of the JSON document is preserved (numbers stay raw).
-        var upstream_body = body;
-        if (!std.mem.eql(u8, requested_model, selection.model)) {
-            object.put(arena, "model", .{ .string = selection.model }) catch {
-                util.respondError(req, .internal_server_error, "api_error", "out of memory");
-                return .{ .status = 500, .bytes_in = body.len };
-            };
-            upstream_body = std.json.Stringify.valueAlloc(arena, parsed.value, .{}) catch {
-                util.respondError(req, .internal_server_error, "api_error", "out of memory");
-                return .{ .status = 500, .bytes_in = body.len };
-            };
+        respondClientError(req, client_protocol orelse .anthropic, last_status, last_message, arena);
+        return .{
+            .status = last_status,
+            .provider = last_selection.provider.id,
+            .model = last_selection.model,
+            .stream = is_stream,
+            .bytes_in = body.len,
+            .error_message = last_message,
+        };
+    }
+
+    fn buildCandidates(
+        self: *Gateway,
+        arena: std.mem.Allocator,
+        requested: []const u8,
+        primary: Selection,
+    ) !std.ArrayList(Selection) {
+        var list = std.ArrayList(Selection).empty;
+        try list.append(arena, primary);
+
+        if (resolveRoute(self.config, requested)) |route| {
+            for (route.fallback) |fallback| {
+                const provider = config_mod.findProvider(self.config, fallback.provider) orelse continue;
+                if (!provider.enabled) continue;
+                var duplicate = false;
+                for (list.items) |candidate| {
+                    if (candidate.provider == provider and std.mem.eql(u8, candidate.model, fallback.model)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) try list.append(arena, .{ .provider = provider, .model = fallback.model });
+            }
         }
 
-        const upstream_url = joinUrl(arena, selection.provider.base_url, path) catch {
-            util.respondError(req, .internal_server_error, "api_error", "out of memory");
-            return .{ .status = 500, .bytes_in = body.len };
-        };
-
-        const upstream_headers = buildHeaders(arena, headers, selection.provider) catch {
-            util.respondError(req, .internal_server_error, "api_error", "out of memory");
-            return .{ .status = 500, .bytes_in = body.len };
-        };
-
-        const uri = std.Uri.parse(upstream_url) catch {
-            util.respondError(req, .internal_server_error, "api_error", "invalid provider base_url");
-            return .{ .status = 500, .bytes_in = body.len };
-        };
-
-        var upstream_req = self.client.request(.POST, uri, .{
-            .headers = .{ .accept_encoding = .{ .override = "identity" } },
-            .extra_headers = upstream_headers,
-        }) catch |err| {
-            std.log.warn("upstream connect failed: {t}", .{err});
-            util.respondError(req, .bad_gateway, "api_error", "failed to reach upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "failed to reach upstream provider" };
-        };
-        defer upstream_req.deinit();
-
-        upstream_req.sendBodyComplete(@constCast(upstream_body)) catch |err| {
-            std.log.warn("upstream send failed: {t}", .{err});
-            util.respondError(req, .bad_gateway, "api_error", "failed to send request to upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "failed to send request to upstream provider" };
-        };
-
-        var head_buffer: [16 * 1024]u8 = undefined;
-        var response = upstream_req.receiveHead(&head_buffer) catch |err| {
-            std.log.warn("upstream response failed: {t}", .{err});
-            util.respondError(req, .bad_gateway, "api_error", "invalid response from upstream provider");
-            return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "invalid response from upstream provider" };
-        };
-
-        const status_code: u16 = @intCast(@backingInt(response.head.status));
-        const status = util.statusFromCode(status_code);
-        const content_type = response.head.content_type orelse
-            if (is_stream) "text/event-stream" else "application/json";
-
-        if (is_stream or std.mem.startsWith(u8, content_type, "text/event-stream")) {
-            return self.streamUpstream(req, &response, status, content_type, selection, is_stream, body.len, arena);
+        // Healthy candidates first, resting ones at the back. If every
+        // candidate is resting, keep the original order and try anyway.
+        var healthy = std.ArrayList(Selection).empty;
+        var resting = std.ArrayList(Selection).empty;
+        for (list.items) |candidate| {
+            const target = if (self.health.isAvailable(candidate.provider.id)) &healthy else &resting;
+            try target.append(arena, candidate);
         }
-
-        const upstream_response_body = blk: {
-            var transfer_buffer: [16 * 1024]u8 = undefined;
-            const reader = response.reader(&transfer_buffer);
-            break :blk reader.allocRemaining(arena, .limited(self.config.max_body_bytes)) catch |err| {
-                std.log.warn("upstream body read failed: {t}", .{err});
-                util.respondError(req, .bad_gateway, "api_error", "failed to read upstream response");
-                return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len };
-            };
-        };
-
-        const used = usage_mod.fromJson(arena, upstream_response_body);
-
-        var header_storage: [4]std.http.Header = undefined;
-        header_storage[0] = .{ .name = "content-type", .value = content_type };
-        header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
-        header_storage[2] = .{ .name = "x-cab-model", .value = selection.model };
-        header_storage[3] = .{ .name = "access-control-allow-origin", .value = "*" };
-
-        req.respond(upstream_response_body, .{
-            .status = status,
-            .extra_headers = &header_storage,
-        }) catch |err| {
-            std.log.debug("downstream write failed: {t}", .{err});
-            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len, .usage = used };
-        };
-        return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len, .usage = used };
+        if (healthy.items.len == 0) return list;
+        try healthy.appendSlice(arena, resting.items);
+        return healthy;
     }
 
     fn streamUpstream(
@@ -277,6 +281,167 @@ pub const Gateway = struct {
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) };
     }
 };
+
+fn resolveRoute(config: *const Config, requested: []const u8) ?*const config_mod.Route {
+    const model = std.mem.trim(u8, requested, " \t\r\n");
+    const auto = model.len == 0 or std.mem.eql(u8, model, "auto") or
+        std.mem.eql(u8, model, "cab/auto") or std.mem.endsWith(u8, model, "/auto");
+    if (auto) {
+        if (config_mod.findRoute(config, "auto")) |route| return route;
+        if (config.routes.len > 0) return &config.routes[0];
+        return null;
+    }
+    return config_mod.findRoute(config, model);
+}
+
+fn retryableStatus(status: u16) bool {
+    return switch (status) {
+        401, 402, 403, 404, 408, 409, 425, 429 => true,
+        else => status >= 500,
+    };
+}
+
+fn retryAfterMs(response: *const std.http.Client.Response) i64 {
+    var retry_after: i64 = 0;
+    if (util.headerValueInHead(response.head.bytes, "retry-after-ms")) |value| {
+        retry_after = std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch 0;
+    } else if (util.headerValueInHead(response.head.bytes, "retry-after")) |value| {
+        retry_after = (std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch 0) * 1000;
+    }
+    return @max(0, @min(retry_after, 60_000));
+}
+
+fn retryDelayMs(attempt: u32, retry_after_ms: i64) i64 {
+    const shift: u5 = @intCast(@min(attempt, 4));
+    const base: i64 = 500 * (@as(i64, 1) << shift);
+    return @min(@max(base, retry_after_ms), 60_000);
+}
+
+fn bodyWithModel(arena: std.mem.Allocator, root: std.json.Value, model: []const u8) ![]u8 {
+    if (root != .object) return error.InvalidRequest;
+    var object: std.json.ObjectMap = .empty;
+    var it = root.object.iterator();
+    while (it.next()) |entry| {
+        try object.put(arena, entry.key_ptr.*, entry.value_ptr.*);
+    }
+    try object.put(arena, "model", .{ .string = model });
+    return ir.stringify(arena, .{ .object = object });
+}
+
+fn attemptSame(
+    gateway: *Gateway,
+    req: *std.http.Server.Request,
+    root: std.json.Value,
+    requested_model: []const u8,
+    selection: Selection,
+    path: []const u8,
+    body: []const u8,
+    is_stream: bool,
+    headers: util.HeaderSnapshot,
+    arena: std.mem.Allocator,
+) Attempt {
+    var upstream_body = body;
+    if (!std.mem.eql(u8, requested_model, selection.model)) {
+        upstream_body = bodyWithModel(arena, root, selection.model) catch {
+            util.respondError(req, .internal_server_error, "api_error", "out of memory");
+            return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
+        };
+    }
+
+    const upstream_url = joinUrl(arena, selection.provider.base_url, path) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
+    };
+    const upstream_headers = buildHeaders(arena, headers, selection.provider) catch {
+        util.respondError(req, .internal_server_error, "api_error", "out of memory");
+        return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
+    };
+    const uri = std.Uri.parse(upstream_url) catch {
+        util.respondError(req, .internal_server_error, "api_error", "invalid provider base_url");
+        return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "invalid provider base_url" } };
+    };
+
+    var upstream_req = gateway.client.request(.POST, uri, .{
+        .headers = .{ .accept_encoding = .{ .override = "identity" } },
+        .extra_headers = upstream_headers,
+    }) catch |err| {
+        std.log.warn("upstream connect failed: {t}", .{err});
+        return .{ .retry = .{ .status = 502, .message = "failed to reach upstream provider" } };
+    };
+    defer upstream_req.deinit();
+
+    upstream_req.sendBodyComplete(@constCast(upstream_body)) catch |err| {
+        std.log.warn("upstream send failed: {t}", .{err});
+        return .{ .retry = .{ .status = 502, .message = "failed to send request to upstream provider" } };
+    };
+
+    var head_buffer: [16 * 1024]u8 = undefined;
+    var response = upstream_req.receiveHead(&head_buffer) catch |err| {
+        std.log.warn("upstream response failed: {t}", .{err});
+        return .{ .retry = .{ .status = 502, .message = "invalid response from upstream provider" } };
+    };
+
+    const status_code: u16 = @intCast(@backingInt(response.head.status));
+    const retry_after = retryAfterMs(&response);
+
+    if (status_code >= 400) {
+        const error_body = readUpstreamBody(gateway, &response, arena) catch "{}";
+        const error_root = std.json.parseFromSliceLeaky(std.json.Value, arena, error_body, .{
+            .parse_numbers = false,
+        }) catch std.json.Value{ .object = .empty };
+        const message = upstreamErrorMessage(error_root);
+        if (retryableStatus(status_code)) {
+            return .{ .retry = .{ .status = status_code, .message = message, .retry_after_ms = retry_after } };
+        }
+        respondClientError(req, protocolForKind(selection.provider.kind), status_code, message, arena);
+        return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = message } };
+    }
+
+    const content_type = response.head.content_type orelse
+        if (is_stream) "text/event-stream" else "application/json";
+
+    if (is_stream or std.mem.startsWith(u8, content_type, "text/event-stream")) {
+        return .{ .done = gateway.streamUpstream(req, &response, util.statusFromCode(status_code), content_type, selection, is_stream, body.len, arena) };
+    }
+
+    const upstream_response_body = readUpstreamBody(gateway, &response, arena) catch |err| {
+        std.log.warn("upstream body read failed: {t}", .{err});
+        return .{ .retry = .{ .status = 502, .message = "failed to read upstream response" } };
+    };
+    const used = usage_mod.fromJson(arena, upstream_response_body);
+
+    var header_storage: [4]std.http.Header = undefined;
+    header_storage[0] = .{ .name = "content-type", .value = content_type };
+    header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
+    header_storage[2] = .{ .name = "x-cab-model", .value = selection.model };
+    header_storage[3] = .{ .name = "access-control-allow-origin", .value = "*" };
+
+    req.respond(upstream_response_body, .{
+        .status = util.statusFromCode(status_code),
+        .extra_headers = &header_storage,
+    }) catch |err| {
+        std.log.debug("downstream write failed: {t}", .{err});
+    };
+    return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = body.len, .usage = used } };
+}
+
+fn attemptTranslated(
+    gateway: *Gateway,
+    req: *std.http.Server.Request,
+    root: std.json.Value,
+    selection: Selection,
+    client_protocol: ir.Protocol,
+    upstream_protocol: ir.Protocol,
+    is_stream: bool,
+    bytes_in: usize,
+    headers: util.HeaderSnapshot,
+    arena: std.mem.Allocator,
+) Attempt {
+    var retry: ?RetryInfo = null;
+    const outcome = translate(gateway, req, root, selection, client_protocol, upstream_protocol, is_stream, bytes_in, headers, arena, &retry);
+    if (retry) |info| return .{ .retry = info };
+    return .{ .done = outcome };
+}
 
 fn protocolForPath(path: []const u8) ?ir.Protocol {
     if (std.mem.eql(u8, path, "/v1/messages") or std.mem.eql(u8, path, "/v1/messages/count_tokens")) return .anthropic;
@@ -361,6 +526,7 @@ fn translate(
     bytes_in: usize,
     headers: util.HeaderSnapshot,
     arena: std.mem.Allocator,
+    retry_out: *?RetryInfo,
 ) Outcome {
     var request = switch (client_protocol) {
         .anthropic => anthropic_mod.read(arena, root) catch {
@@ -420,21 +586,21 @@ fn translate(
         .extra_headers = upstream_headers,
     }) catch |err| {
         std.log.warn("upstream connect failed: {t}", .{err});
-        util.respondError(req, .bad_gateway, "api_error", "failed to reach upstream provider");
+        retry_out.* = .{ .status = 502, .message = "failed to reach upstream provider" };
         return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "failed to reach upstream provider" };
     };
     defer upstream_req.deinit();
 
     upstream_req.sendBodyComplete(@constCast(upstream_body)) catch |err| {
         std.log.warn("upstream send failed: {t}", .{err});
-        util.respondError(req, .bad_gateway, "api_error", "failed to send request to upstream provider");
+        retry_out.* = .{ .status = 502, .message = "failed to send request to upstream provider" };
         return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "failed to send request to upstream provider" };
     };
 
     var head_buffer: [16 * 1024]u8 = undefined;
     var response = upstream_req.receiveHead(&head_buffer) catch |err| {
         std.log.warn("upstream response failed: {t}", .{err});
-        util.respondError(req, .bad_gateway, "api_error", "invalid response from upstream provider");
+        retry_out.* = .{ .status = 502, .message = "invalid response from upstream provider" };
         return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = "invalid response from upstream provider" };
     };
 
@@ -442,11 +608,16 @@ fn translate(
     const status = util.statusFromCode(status_code);
 
     if (status_code >= 400) {
+        const retry_after = retryAfterMs(&response);
         const error_body = readUpstreamBody(gateway, &response, arena) catch "{}";
         const error_root = std.json.parseFromSliceLeaky(std.json.Value, arena, error_body, .{
             .parse_numbers = false,
         }) catch std.json.Value{ .object = .empty };
         const message = upstreamErrorMessage(error_root);
+        if (retryableStatus(status_code)) {
+            retry_out.* = .{ .status = status_code, .message = message, .retry_after_ms = retry_after };
+            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = message };
+        }
         respondClientError(req, client_protocol, status_code, message, arena);
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = message };
     }

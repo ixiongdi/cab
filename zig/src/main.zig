@@ -20,6 +20,8 @@ const example_config =
     \\  "gateway_key": "",
     \\  "log_dir": "",
     \\  "log_retention_days": 30,
+    \\  "max_attempts": 3,
+    \\  "fallback_cooldown_seconds": 60,
     \\  "providers": [
     \\    {
     \\      "id": "anthropic",
@@ -118,7 +120,7 @@ pub fn main(init: std.process.Init) !void {
         .io = io,
         .allocator = allocator,
         .config = config,
-        .gateway = gateway_mod.Gateway.init(allocator, config, &client),
+        .gateway = gateway_mod.Gateway.init(allocator, io, config, &client),
         .store = store,
     };
     try server.run();
@@ -175,6 +177,7 @@ fn usageError(message: []const u8) error{InvalidArguments} {
 
 test {
     _ = @import("config.zig");
+    _ = @import("health.zig");
     _ = @import("gateway.zig");
     _ = @import("server.zig");
     _ = @import("protocol/anthropic.zig");
