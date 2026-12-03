@@ -8,7 +8,7 @@ order: 5
 ## 投产步骤
 
 1. **构建**：`cargo build --release -p cab-srv` 或 `npm run tauri:build`
-2. **前端**：`npm run build` 将 `build/` 置于 server 工作目录
+2. **前端**：`npm run build` 将 `web/dist/` 置于 server 工作目录
 3. **配置**：首次启动初始化 `~/.cab/cab.db`
 4. **同步**：Settings 页触发 catalog 同步
 5. **LLM 提供商**：在 Providers 页录入 API Key，标记订阅套餐
@@ -29,7 +29,7 @@ order: 5
 | 交付物     | 位置                             |
 | ---------- | -------------------------------- |
 | 可执行文件 | `cab-srv` / Tauri 安装包         |
-| 管理 UI    | `build/` 或内嵌                  |
+| 管理 UI    | `web/dist/` 或内嵌               |
 | 规格文档站 | `spec/` Astro 构建产物           |
 | 默认配置   | `config/*.json`、`cab.toml` 示例 |
 | CI 定义    | `.github/workflows/ci.yml`       |

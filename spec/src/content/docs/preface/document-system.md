@@ -16,7 +16,7 @@ order: 2
 | 429 额度恢复 fallback   | 需求分析 / 架构设计 | `fallback.rs`, `provider.rs`        | 手工/集成                    |
 | models.dev 目录同步     | 系统设计            | `cab-api/src/providers.rs`          | `resolve_served_model_tests` |
 | 智能体透明代理          | 架构设计            | `cab-gateway/src/server.rs`         | gateway router tests         |
-| LLM 提供商 Key 管理 UI  | 需求分析            | `src/routes/providers/+page.svelte` | `npm run check`              |
+| LLM 提供商 Key 管理 UI  | 需求分析            | `web/src/pages/ProvidersPage.vue` | `npm run check`              |
 | Agent 配置写入          | 系统设计            | `cab-api/src/agents.rs`             | 手工 UAT                     |
 
 ## 编号约定
@@ -40,5 +40,5 @@ order: 2
 ## 检查清单
 
 - [ ] 每个 spec 小节引用至少一处真实源码路径
-- [ ] API 变更同步更新 `src/lib/types.ts` 与 spec
+- [ ] API 变更同步更新 `web/src/lib/types.ts` 与 spec
 - [ ] 配置项变更同步更新 `settings.rs` 默认值说明

@@ -75,4 +75,4 @@ order: 1
 
 ## 前端页面模组
 
-每页对应一个 Svelte route，通过 `api.ts` 调用单一资源域 API；`lib/api-types.ts` 由 OpenAPI 生成。
+每页对应一个 Vue Vapor 页面组件，通过 `api.ts` 调用单一资源域 API；`web/src/lib/api-types.ts` 由 OpenAPI 生成。

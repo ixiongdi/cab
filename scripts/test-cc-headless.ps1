@@ -25,12 +25,27 @@ Gateway still not on ${GatewayPort}. Start backend (one instance):
     exit 1
 }
 
-$dbPath = Join-Path $env:USERPROFILE ".cab/cab.db"
-if (-not (Test-Path $dbPath)) {
-    $dbPath = Join-Path $env:HOME ".cab/cab.db"
+# Read runtime settings over the loopback management API (Origin bypass) so the
+# test does not require a sqlite3 binary. Fall back to sqlite3 if the API is
+# unavailable for any reason.
+$key = $null
+$port = $null
+try {
+    $settings = Invoke-RestMethod -Uri "$Base/api/settings" -Headers @{ Origin = $Base } -TimeoutSec 15
+    $key = [string]$settings.gateway_key
+    $port = [string]$settings.gateway_port
+} catch {
+    $dbPath = Join-Path $env:USERPROFILE ".cab/cab.db"
+    if (-not (Test-Path $dbPath)) {
+        $dbPath = Join-Path $env:HOME ".cab/cab.db"
+    }
+    $key = (sqlite3 $dbPath "SELECT json_extract(data, '$.gateway_key') FROM settings WHERE id = 1").Trim()
+    $port = (sqlite3 $dbPath "SELECT json_extract(data, '$.gateway_port') FROM settings WHERE id = 1").Trim()
 }
-$key = (sqlite3 $dbPath "SELECT json_extract(data, '$.gateway_key') FROM settings WHERE id = 1").Trim()
-$port = (sqlite3 $dbPath "SELECT json_extract(data, '$.gateway_port') FROM settings WHERE id = 1").Trim()
+if (-not $key) {
+    Write-Error "Could not read gateway_key from API or SQLite"
+    exit 1
+}
 if ($port -and [int]$port -ne $GatewayPort) {
     Write-Error "SQLite settings gateway_port must be $GatewayPort"
     exit 1

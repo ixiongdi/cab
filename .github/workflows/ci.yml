@@ -43,26 +43,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: true
+          cache: npm
 
       - name: Install dependencies
-        run: vp install
+        run: npm ci
 
-      - name: Sync SvelteKit
-        run: npx svelte-kit sync
-
-      - name: Format, lint, and type-check (Vite+)
-        run: vp check
-
-      - name: Svelte static analysis
-        run: npx svelte-check --tsconfig ./tsconfig.json
+      - name: Type-check (Vue + Vapor)
+        run: npm run check
 
       - name: Unit tests
-        run: vp test
+        run: npm run test:unit
 
       - name: Build
-        run: vp build
+        run: npm run build

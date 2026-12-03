@@ -16,7 +16,7 @@ graph TD
         Gateway[cab-gateway] --> Services
         Services --> Core[cab-core]
         Services --> DB[cab-db]
-        UI[静态 Svelte UI]
+        UI[静态 Vue Vapor UI（`web/dist`）]
     end
 
     Agent[编码 Agent CLI] -->|HTTP /v1| Gateway
@@ -32,7 +32,7 @@ graph TD
 | `cab-gui` | 确保 `cab-srv` 运行（`cab-cli service install --scope …` / `start`），WebView 打开 `http://127.0.0.1:{port}/`；首次若未安装服务会提示选择用户级/系统级；关闭 GUI 后 daemon 继续常驻 |
 | `cab-cli` | 守护进程安装/启停（`--scope user                                                                                                                                                    | system`）与管理 API 辅助 |
 
-不要在同一端口上叠两个网关。日常开发仍用 `npm run dev:server`（一个 cargo-watch 的 `cab-srv`）+ `npm run dev`（Vite :5173）。
+不要在同一端口上叠两个网关。日常开发仍用 `npm run dev:server`（一个 cargo-watch 的 `cab-srv`）+ `npm run dev`（Vite :5173）；前端直连 API，两半没有共享构建步骤。
 
 ## Crate 分工
 
@@ -45,7 +45,7 @@ graph TD
 | `cab-api`      | 管理 REST API（`/api/*`）                                 |
 | `cab-srv`      | 无头守护进程——网关 + API + 静态 UI（`crates/cab-server`） |
 | `cab`          | CLI 二进制 `cab-cli`                                      |
-| `src/`         | Svelte 仪表盘（由 `cab-srv` 提供）                        |
+| `web/`         | 独立 Vue 3.6 Vapor SPA（单二进制构建时由 `cab-srv` 托管） |
 | `src-tauri/`   | 精简桌面壳                                                |
 
 ## 请求流程
@@ -71,6 +71,6 @@ graph TD
 ## 技术栈
 
 - **后端**：Rust 2024 Edition、Axum HTTP、async Tokio
-- **前端**：Svelte 5、SvelteKit、Vite+
+- **前端**：Vue 3.6 Vapor 模式、Vite 8、TypeScript（`web/`，通过 `VITE_CAB_API_BASE` 连接 API）
 - **桌面**：Tauri 2（通过 `cab-srv` 的薄客户端）
 - **目录**：models.dev 同步、Artificial Analysis 基准

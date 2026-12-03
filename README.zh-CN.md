@@ -46,7 +46,7 @@ CAB 是一个本地、按成本优化的 LLM 网关路由器，专为编程 Agen
 
 ### 仪表盘
 
-- **浏览器控制台** —— 网关自带的 Svelte UI：提供商、模型、路由、Agent、请求日志、设置。
+- **浏览器控制台** —— 独立的 Vue 3.6 Vapor SPA（也可由网关托管）：提供商、模型、路由、Agent、请求日志、设置。
 - **用量与日志** —— 每次请求的提供商、模型、token（缓存腿已归一化）、延迟和成本。
 
 ### Agent 切换
@@ -158,8 +158,8 @@ npm install && npm run build        # 仪表盘 UI
 graph TD
     subgraph Frontend [浏览器仪表盘]
         Browser[系统浏览器]
-        Svelte[cab 提供的 Svelte UI]
-        Browser -->|http://127.0.0.1:port| Svelte
+        Web[Vue Vapor UI]
+        Browser -->|http://127.0.0.1:5173 或网关端口| Web
     end
 
     subgraph Backend [cab 二进制 — 唯一的 HTTP 服务]
@@ -175,7 +175,7 @@ graph TD
     Services --> Core
     Services --> DB
     Gateway -- "转发" --> LLM[OpenAI / Anthropic]
-    Svelte -- "配置" --> API
+    Web -- "REST /api（CORS）" --> API
     API --> Services
 ```
 
@@ -188,7 +188,7 @@ graph TD
 | `cab-api`      | 管理 REST API（`/api/*`）                               |
 | `cab-srv`      | 库：组合 HTTP 应用（网关 + API + UI）                   |
 | `cab`          | 单一二进制：`serve` / 服务控制 / `gui` / `update`       |
-| `src`          | Svelte 仪表盘（由 `cab serve` 提供）                    |
+| `web/`         | 独立 Vue 3.6 Vapor 仪表盘（Vite，可配置 API 基址）      |
 
 详见[架构](https://xiongdi.github.io/cab/zh-cn/reference/architecture/)与 [API 参考](https://xiongdi.github.io/cab/zh-cn/reference/api/)。
 
@@ -231,10 +231,10 @@ CAB 会对同一 Key 做指数退避重试，然后短暂冷却，并回退到�
 cargo fmt --all -- --check          # Rust 格式
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace              # 全部 Rust 测试
-npm run check                       # Svelte + TypeScript
+npm run check                       # Vue + Vapor + TypeScript
 ```
 
-日常开发（两个终端、全局唯一端口）：`npm run dev:server`（后端 :3125）+ `npm run dev`（前端 :5173）。完整规则见 [AGENTS.md](AGENTS.md)。
+日常开发（两个终端、全局唯一端口）：`npm run dev:server`（后端 :3125）+ `npm run dev`（前端 :5173）。前端通过 `VITE_CAB_API_BASE` 直连网关（开发默认 `http://127.0.0.1:3125/api`），前后端构建完全独立。完整规则见 [AGENTS.md](AGENTS.md)。
 
 ## 参与贡献
 

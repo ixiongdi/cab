@@ -46,7 +46,7 @@ CAB sits between your coding agent CLIs and upstream LLM providers — a single 
 
 ### Dashboard
 
-- **Browser control plane** — Svelte UI served by the gateway: providers, models, routes, agents, request logs, and settings.
+- **Browser control plane** — standalone Vue 3.6 Vapor SPA (optionally served by the gateway): providers, models, routes, agents, request logs, and settings.
 - **Usage & logs** — per-request provider, model, tokens (with cache legs normalized), latency, and cost.
 
 ### Agent switching
@@ -158,8 +158,8 @@ npm install && npm run build        # dashboard UI
 graph TD
     subgraph Frontend [Browser dashboard]
         Browser[System browser]
-        Svelte[Svelte UI served by cab]
-        Browser -->|http://127.0.0.1:port| Svelte
+        Web[Vue Vapor UI]
+        Browser -->|http://127.0.0.1:5173 or gateway port| Web
     end
 
     subgraph Backend [cab binary — sole HTTP server]
@@ -175,7 +175,7 @@ graph TD
     Services --> Core
     Services --> DB
     Gateway -- "Forward" --> LLM[OpenAI / Anthropic]
-    Svelte -- "Configure" --> API
+    Web -- "REST /api (CORS)" --> API
     API --> Services
 ```
 
@@ -188,7 +188,7 @@ graph TD
 | `cab-api`      | Management REST API (`/api/*`)                                 |
 | `cab-srv`      | Library: combined HTTP app (gateway + API + UI)                |
 | `cab`          | Single binary: `serve` / service control / `gui` / `update`    |
-| `src`          | Svelte dashboard (served by `cab serve`)                       |
+| `web/`         | Standalone Vue 3.6 Vapor dashboard (Vite, independent API base) |
 
 See [Architecture](https://xiongdi.github.io/cab/reference/architecture/) and [API reference](https://xiongdi.github.io/cab/reference/api/) for details.
 
@@ -231,10 +231,10 @@ Yes — switch an agent to **Native** mode; CAB restores its previous config fro
 cargo fmt --all -- --check          # Rust format
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace              # all Rust tests
-npm run check                       # Svelte + TypeScript
+npm run check                       # Vue + Vapor + TypeScript
 ```
 
-Daily dev workflow (two terminals, unique ports): `npm run dev:server` (backend, :3125) + `npm run dev` (frontend, :5173). Full rules in [AGENTS.md](AGENTS.md).
+Daily dev workflow (two terminals, unique ports): `npm run dev:server` (backend, :3125) + `npm run dev` (frontend, :5173). The SPA talks to `VITE_CAB_API_BASE` directly (default `http://127.0.0.1:3125/api` in `.env.development`), so the two halves share no build step. Full rules in [AGENTS.md](AGENTS.md).
 
 ## Contributing
 

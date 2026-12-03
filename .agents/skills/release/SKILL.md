@@ -16,8 +16,8 @@ Work from the repository root. Preserve the repository's single-instance develop
    - `cargo fmt --all -- --check`
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `./scripts/run-tests.sh`
-   - `vp install`, `npx svelte-kit sync`, `vp check`, `npx svelte-check --tsconfig ./tsconfig.json`, `vp test`, and `vp build`
-     Use the repository's configured package manager when `vp` is unavailable, and report that deviation.
+   - `npm ci`, `npm run check`, `npm run test:unit`, and `npm run build` (Vue 3.6 Vapor workspace under `web/`)
+     Build output is `web/dist/`; the backend serves it in production builds.
 3. If local CI fails, diagnose and fix only failures caused by the current release changes. Re-run the failed checks and then the complete local CI. Never tag or push a failing tree.
 4. Determine the release version automatically. Require `package.json` and `Cargo.toml` versions to agree; if they differ, treat the highest semver component as authoritative only when the difference is a stale generated/lockfile value, otherwise repair the metadata before continuing. If `v<version>` already exists, select the next patch version after the highest existing `vX.Y.Z` tag (bumping major/minor only when repository metadata already does so). Before committing, ensure `CHANGELOG.md` contains a top-level `## [<version>] - YYYY-MM-DD` entry for the exact release version; create a concise entry from the actual diff when absent. Validate it by running `./scripts/generate-release-body.sh v<version>` locally. Update all version metadata that is part of the release (`package.json`, `package-lock.json`, and Rust workspace/package manifests), then rerun the relevant checks. Never move or delete an existing tag.
 5. Review the final diff, commit all intended release changes with a focused message, create the tag, and push the commit and tag to `origin`.

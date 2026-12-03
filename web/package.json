@@ -1,0 +1,34 @@
+{
+  "name": "cab-web",
+  "private": true,
+  "version": "0.11.14",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "node scripts/check-deps.mjs && vue-tsc --noEmit",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "coverage": "vitest run --coverage",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "generate-types": "node scripts/generate-api-types.mjs",
+    "check:deps": "node scripts/check-deps.mjs"
+  },
+  "dependencies": {
+    "vue": "3.6.0-rc.17"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^24",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "js-yaml": "^5.0.0",
+    "prettier": "^3.6.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.14"
+  }
+}

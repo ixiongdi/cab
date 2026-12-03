@@ -1,3 +1,7 @@
+// `#[async_trait]` lowers return types to already-`#[must_use]` boxed futures;
+// newer clippy flags the generated attribute. Keep `-D warnings` meaningful.
+#![allow(clippy::double_must_use)]
+
 pub mod agent;
 pub mod auth;
 pub mod catalog;

@@ -61,17 +61,16 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
             "Serving frontend assets from: {}",
             frontend_dir.display()
         );
+        // The Vue build is a plain static SPA: `index.html` + hashed `assets/`.
+        // ServeDir handles every asset; unknown paths fall back to index.html so
+        // client-side routes such as /providers survive a hard refresh.
         let serve_dir = tower_http::services::ServeDir::new(&frontend_dir).fallback(
             tower_http::services::ServeFile::new(frontend_dir.join("index.html")),
         );
-        core.nest_service(
-            "/_app",
-            tower_http::services::ServeDir::new(frontend_dir.join("_app")),
-        )
-        .fallback_service(serve_dir)
+        core.fallback_service(serve_dir)
     } else {
         tracing::warn!(
-            "Frontend assets not found (set CAB_FRONTEND_DIR, place ui/ next to cab-srv, or run from repo with build/). Gateway/API only."
+            "Frontend assets not found (set CAB_FRONTEND_DIR, place ui/ next to cab-srv, or run `npm run build`). Gateway/API only."
         );
         core
     }
@@ -111,17 +110,18 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn looks_like_frontend(dir: &std::path::Path) -> bool {
-    dir.is_dir() && (dir.join("index.html").exists() || dir.join("_app").exists())
+    dir.is_dir() && dir.join("index.html").exists()
 }
 
-/// Resolve the directory that contains the built Svelte UI (`index.html` / `_app`).
+/// Resolve the directory that contains the built Vue UI (`index.html`).
 ///
 /// Priority:
 /// 1. `CAB_FRONTEND_DIR`
-/// 2. `{cwd}/build` (local `npm run build` — must beat the packaged system UI)
-/// 3. `{exe_dir}/ui`
-/// 4. `{exe_dir}/../ui` (Tauri Resources layout: `bin/` + sibling `ui/`)
-/// 5. `/usr/share/cab/ui` (Linux .deb)
+/// 2. `{cwd}/web/dist` (local `npm run build` — must beat the packaged system UI)
+/// 3. `{cwd}/build` (legacy/static-server output for older checkouts)
+/// 4. `{exe_dir}/ui`
+/// 5. `{exe_dir}/../ui` (Tauri Resources layout: `bin/` + sibling `ui/`)
+/// 6. `/usr/share/cab/ui` (Linux .deb)
 pub fn resolve_frontend_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("CAB_FRONTEND_DIR") {
         let path = PathBuf::from(dir);
@@ -135,9 +135,10 @@ pub fn resolve_frontend_dir() -> Option<PathBuf> {
     }
 
     if let Ok(cwd) = std::env::current_dir() {
-        let build = cwd.join("build");
-        if looks_like_frontend(&build) {
-            return Some(build);
+        for candidate in [cwd.join("web/dist"), cwd.join("build")] {
+            if looks_like_frontend(&candidate) {
+                return Some(candidate);
+            }
         }
     }
 

@@ -52,6 +52,7 @@ npm run dev
 ```
 
 - 地址：`http://127.0.0.1:5173`（`strictPort: true`，端口冲突 → kill 后再起，禁止改端口）
+- 源码在 `web/`（Vue 3.6 Vapor，独立 `package.json`）；开发时通过 `web/.env.development` 的 `VITE_CAB_API_BASE` 直连 `http://127.0.0.1:3125/api`，不走 Vite proxy
 
 ### 2. 后端 — watch 模式
 
@@ -61,6 +62,7 @@ npm run dev:server
 
 - Gateway / API：`http://127.0.0.1:3125`
 - 首次需安装：`cargo install cargo-watch`
+- 若存在 `web/dist`（`npm run build` 产物），`cab serve` 会同时托管该 SPA；也可用 `CAB_FRONTEND_DIR` 指定其他静态目录。生产同源访问时前端自动使用 `/api`
 
 ## 禁止的启动方式
 

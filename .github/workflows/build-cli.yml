@@ -40,25 +40,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: true
+          cache: npm
 
       - name: Install dependencies
-        run: vp install
+        run: npm ci
 
       - name: Build Frontend
-        run: |
-          npx svelte-kit sync
-          vp build
+        run: npm run build
 
       - name: Upload frontend artifact
         uses: actions/upload-artifact@v7
         with:
           name: cab-ui
-          path: build/
+          path: web/dist/
           if-no-files-found: error
 
   build-cli:
@@ -134,7 +132,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: cab-ui
-          path: build/
+          path: web/dist/
 
       - name: Build cab binary
         shell: bash
@@ -157,7 +155,7 @@ jobs:
           mkdir -p resources/bin
           cp "$SRC" "resources/bin/cab${EXT}"
           rm -rf resources/ui
-          cp -R build resources/ui
+          cp -R web/dist resources/ui
 
       - name: Verify Linux binary is statically linked
         if: matrix.os == 'linux'

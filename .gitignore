@@ -15,6 +15,7 @@ reports/uat/
 cab-server*.log
 cab-vite*.log
 cab-dev*.log
+.cab-*.log
 cab-webview-shot.png
 
 # Tauri generated bindings (regenerated on every build)

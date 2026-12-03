@@ -6,44 +6,28 @@
   "engines": {
     "node": ">=24"
   },
+  "workspaces": [
+    "web"
+  ],
   "scripts": {
-    "dev": "vp dev",
+    "dev": "npm run dev -w cab-web",
     "dev:server": "cargo watch -c -w crates -w Cargo.toml -x \"run -p cab --bin cab -- serve\"",
     "dev:server:once": "cargo run -p cab --bin cab -- serve",
-    "build": "vp build",
-    "preview": "vp preview",
-    "check": "vp check && svelte-check --tsconfig ./tsconfig.json",
-    "format": "vp fmt .",
-    "format:check": "vp fmt --check .",
-    "generate-types": "node scripts/generate-api-types.mjs",
-    "generate-types:check": "node scripts/generate-api-types.mjs && git diff --exit-code src/lib/api-types.ts",
+    "build": "npm run build -w cab-web",
+    "preview": "npm run preview -w cab-web",
+    "check": "npm run check -w cab-web",
+    "format": "npm run format -w cab-web",
+    "format:check": "npm run format:check -w cab-web",
+    "generate-types": "npm run generate-types -w cab-web",
+    "generate-types:check": "npm run generate-types && git diff --exit-code web/src/lib/api-types.ts",
     "coverage": "npm run coverage:frontend && npm run coverage:backend",
     "coverage:backend": "node scripts/run-coverage.mjs backend",
-    "coverage:frontend": "vp test --coverage --run",
-    "test:unit": "vp test",
+    "coverage:frontend": "npm run coverage -w cab-web",
+    "test:unit": "npm run test:run -w cab-web",
     "install:cli": "./scripts/install-cli.sh",
-    "pre-build": "node scripts/pre-build.js"
-  },
-  "dependencies": {
-    "@humanspeak/svelte-json-view-lite": "^0.2.1"
-  },
-  "devDependencies": {
-    "@sveltejs/adapter-static": "^3",
-    "@sveltejs/kit": "^2",
-    "@sveltejs/vite-plugin-svelte": "^7",
-    "@types/js-yaml": "^4.0.9",
-    "@types/node": "^24",
-    "@vitest/coverage-v8": "^4.1.8",
-    "esbuild": "^0.28.0",
-    "js-yaml": "^5.0.0",
-    "svelte": "^5",
-    "svelte-check": "^4",
-    "typescript": "^6",
-    "vite-plus": "^0.1.24"
-  },
-  "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@latest",
-    "vitest": "npm:@voidzero-dev/vite-plus-test@latest"
+    "pre-build": "node scripts/pre-build.js",
+    "test:watch": "npm run test -w cab-web",
+    "check:deps": "npm run check:deps -w cab-web"
   },
   "packageManager": "npm@11.16.0"
 }

@@ -19,7 +19,7 @@ order: 1
 1. **统一网关接入**：Agent/SDK 指向 `http://127.0.0.1:{gateway_port}`，通过统一 `/v1/*` 路由转发。
 2. **能力+成本路由**：按 Intelligence Index、Coding Index、Agentic Index 与 token 价格动态选模型（`routing.rs`）。
 3. **目录自动同步**：models.dev 保持模型/定价/基准最新（`providers.rs::sync_models_dev_catalog`）。
-4. **可视化管理**：Tauri 桌面端配置提供商、模型、路由、日志（`src/routes/*`）。
+4. **可视化管理**：Tauri 桌面端配置提供商、模型、路由、日志（`web/src/pages/*`）。
 
 ## 约束
 

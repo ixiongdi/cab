@@ -109,7 +109,7 @@ pub fn apply_installed_cab_home() {
 }
 
 pub fn looks_like_frontend(dir: &Path) -> bool {
-    dir.is_dir() && (dir.join("index.html").exists() || dir.join("_app").exists())
+    dir.is_dir() && dir.join("index.html").exists()
 }
 
 pub fn resolve_frontend_dir_for_install(srv_exe: &Path) -> Option<PathBuf> {

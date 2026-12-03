@@ -17,15 +17,15 @@ order: 2
 | 序列化   | `serde`；字段默认值用 `#[serde(default)]`                |
 | 测试     | 同文件 `#[cfg(test)] mod tests`                          |
 
-## TypeScript / Svelte
+## TypeScript / Vue Vapor
 
 | 项   | 约定                                  |
 | ---- | ------------------------------------- |
-| 检查 | `npm run check`（svelte-check）       |
-| 类型 | `src/lib/types.ts` 与 Rust 结构对齐   |
-| API  | 统一经 `src/lib/api.ts`，不散落 fetch |
+| 检查 | `npm run check`（vue-tsc）            |
+| 类型 | `web/src/lib/types.ts` 与 Rust 结构对齐 |
+| API  | 统一经 `web/src/lib/api.ts`，不散落 fetch |
 | i18n | `translations.ts` 中英文键值          |
-| 组件 | Svelte 5 runes；页面在 `src/routes/`  |
+| 组件 | Vue 3.6 Vapor `<script setup vapor>`；页面在 `web/src/pages/` |
 
 ## 命名
 

@@ -16,7 +16,7 @@ function run(cmd, args) {
   }
 }
 
-// 1. Build the Svelte frontend assets
+// 1. Build the standalone Vue (Vapor) frontend assets
 run('npm', ['run', 'build']);
 
 // 2. Build the Rust release binary
@@ -45,7 +45,7 @@ console.log(`Copying ${cabSrc} to ${cabDst}`);
 copyFileSync(cabSrc, cabDst);
 
 // 6. Copy built frontend to resources/ui for `cab serve` to serve
-const buildDir = join(ROOT, 'build');
+const buildDir = join(ROOT, 'web', 'dist');
 if (!existsSync(buildDir)) {
   console.error(`Frontend build directory missing: ${buildDir}`);
   process.exit(1);

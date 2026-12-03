@@ -360,6 +360,9 @@ components:
           nullable: true
         model_count:
           type: integer
+        logo:
+          type: string
+          nullable: true
         catalog_models:
           type: array
           items:
@@ -414,6 +417,9 @@ components:
           nullable: true
         model_count:
           type: integer
+        logo:
+          type: string
+          nullable: true
     Model:
       type: object
       required:
@@ -723,11 +729,24 @@ components:
           type: integer
         total_tokens:
           type: integer
+        cache_read_tokens:
+          type: integer
+        cache_creation_tokens:
+          type: integer
         latency_ms:
           type: integer
         status_code:
           type: integer
         error_message:
+          type: string
+        path:
+          type: string
+          description: 'Client-facing path: `/v1/messages` | `/v1/chat/completions` | `/v1/responses`.'
+        stream:
+          type: boolean
+        request_body:
+          type: string
+        response_body:
           type: string
     LogFilter:
       type: object
@@ -810,6 +829,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProviderEndpoint'
+        logo:
+          type: string
+          nullable: true
     ModelUserSettings:
       type: object
       properties:
@@ -924,6 +946,10 @@ components:
           type: string
         auth_enabled:
           type: boolean
+        cache_affinity_enabled:
+          type: boolean
+        cache_request_shaping_enabled:
+          type: boolean
         artificial_analysis_api_key:
           type: string
           nullable: true
@@ -945,6 +971,10 @@ components:
         gateway_key:
           type: string
         auth_enabled:
+          type: boolean
+        cache_affinity_enabled:
+          type: boolean
+        cache_request_shaping_enabled:
           type: boolean
         artificial_analysis_api_key:
           type: string
@@ -1254,3 +1284,53 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/AgentUsageSummary'
+    ToolSchemaCost:
+      type: object
+      required: [name, tokens]
+      properties:
+        name:
+          type: string
+        tokens:
+          type: integer
+    ToolWeightSnapshot:
+      type: object
+      required: [agent, captured_at_ms, total_tokens, tool_count, tools]
+      properties:
+        agent:
+          type: string
+        captured_at_ms:
+          type: integer
+        total_tokens:
+          type: integer
+        tool_count:
+          type: integer
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolSchemaCost'
+    CheckUpdateResponse:
+      type: object
+      required: [available, current_version, latest_version, release_notes, download_url, published_at]
+      properties:
+        available:
+          type: boolean
+        current_version:
+          type: string
+        latest_version:
+          type: string
+        release_notes:
+          type: string
+        download_url:
+          type: string
+          nullable: true
+        published_at:
+          type: string
+          nullable: true
+    InstallUpdateResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string

@@ -24,7 +24,7 @@ order: 2
 ### REQ-CAB-003 提供商与 Key 管理
 
 - 提供商目录从 models.dev 同步，不可手动增删（`create_provider`/`delete_provider` 返回错误）
-- 用户可配置多 Key、启用/禁用、标记订阅（`providers/+page.svelte`）
+- 用户可配置多 Key、启用/禁用、标记订阅（`web/src/pages/ProvidersPage.vue`）
 - 启用提供商须至少有一个已启用非空 Key（`update_provider` 校验）
 
 ### REQ-CAB-004 订阅 Key 优先

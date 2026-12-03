@@ -34,7 +34,7 @@ order: 1
 ## 构建产物
 
 - Rust：`target/debug/cab-srv` 或 release 二进制
-- 前端：`build/`（SvelteKit adapter-static）
+- 前端：`web/dist/`（Vue 3.6 Vapor + Vite）
 - OpenAPI：`spec/src/content/docs/modules/openapi.yaml`
 - Tauri：平台安装包（`src-tauri`）
 - CLI：`cab-cli`（`crates/cab`）

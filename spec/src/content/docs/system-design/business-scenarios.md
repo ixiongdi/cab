@@ -69,4 +69,4 @@ order: 3
 2. `route_explainer` 逐步记录 decision_steps
 3. UI 展示命中策略与 ranked_candidates
 
-**源码**：`cab-services/route_explainer.rs`、`routes/+page.svelte`
+**源码**：`cab-services/route_explainer.rs`、`web/src/pages/RoutesPage.vue`

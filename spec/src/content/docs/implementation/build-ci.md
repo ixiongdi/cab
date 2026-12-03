@@ -23,8 +23,7 @@ cargo build --release -p cab-srv
 
 ```bash
 npm ci
-npx svelte-kit sync
-npm run build        # 输出 build/
+npm run build        # 输出 web/dist/
 npm run check        # 类型检查
 ```
 
@@ -48,7 +47,7 @@ npm run tauri:build
 | Rust Checks     | `cargo fmt --check`                                              |
 |                 | `cargo clippy --workspace --all-targets -- -D warnings`          |
 |                 | `cargo test --workspace`                                         |
-| Frontend Checks | `npm ci` → `svelte-kit sync` → `npm run check` → `npm run build` |
+| Frontend Checks | `npm ci` → `npm run check` → `npm run test:unit` → `npm run build` |
 
 ## 启动时行为
 
@@ -57,7 +56,7 @@ npm run tauri:build
 1. `init_store()` 加载 settings
 2. 后台 `sync_models_dev_catalog`
 3. 监听 HTTP `settings.gateway_port`（默认 3125）
-4. 若存在 `build/` 则托管前端
+4. 若存在 `web/dist/` 则托管前端
 
 ## 配置加载
 

@@ -28,7 +28,7 @@ Authorization: Bearer {gateway_key}
 ```
 
 - 缺失或错误 → `401 Unauthorized`
-- 静态前端资源（`/_app/*`、`index.html`）不鉴权
+- 静态前端资源（`/assets/*`、`index.html`、`/logos/*`、`/agent-icons/*`）不鉴权
 
 ## Agent 配置同步
 

@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-**CAB (Coding Agents Bridge)** — a local, cost-aware LLM gateway router for coding agent CLIs. Agents point at `http://localhost:3125/v1`; CAB ranks providers/models (Intelligence / Coding / Agentic indices + token pricing + context window) and forwards requests upstream to OpenAI / Anthropic. Syncs model/pricing/benchmark data from `models.dev` in real time. Ships a Svelte browser dashboard (served by the gateway) for managing providers, keys, routing strategies, and per-agent config (Claude Code, Codex, OpenCode, Grok Build).
+**CAB (Coding Agents Bridge)** — a local, cost-aware LLM gateway router for coding agent CLIs. Agents point at `http://localhost:3125/v1`; CAB ranks providers/models (Intelligence / Coding / Agentic indices + token pricing + context window) and forwards requests upstream to OpenAI / Anthropic. Syncs model/pricing/benchmark data from `models.dev` in real time. Ships a standalone Vue 3.6 Vapor browser dashboard (`web/`, optionally served by the gateway) for managing providers, keys, routing strategies, and per-agent config (Claude Code, Codex, OpenCode, Grok Build).
 
 ## Workspace layout
 
-Cargo workspace (`crates/*`) + Svelte frontend (`src/`).
+Cargo workspace (`crates/*`) + standalone Vue Vapor frontend (`web/`). The SPA calls the management API directly via `VITE_CAB_API_BASE` (dev: `http://127.0.0.1:3125/api`); `cab serve` can still host the built `web/dist` for single-binary installs.
 
 | Crate          | Role                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -19,7 +19,7 @@ Cargo workspace (`crates/*`) + Svelte frontend (`src/`).
 | `cab-api`      | Management REST API (`/api/*`)                                                                                 |
 | `cab-srv`      | Library: combined HTTP app (gateway + API + static UI) (`crates/cab-server`)                                   |
 | `cab`          | Single binary `cab` (`serve` / service control / `gui` / `update`)                                             |
-| `src/`         | Svelte dashboard (served by `cab serve`)                                                                       |
+| `web/`         | Standalone Vue 3.6 Vapor SPA (Vite, `VITE_CAB_API_BASE`, optionally served by `cab serve`)                     |
 
 Runtime state lives at `~/.cab/cab.db` (SQLite). Agent configs (e.g. `~/.claude/settings.json`) are rewritten when switching modes (Native / Auto / Manual).
 
@@ -43,7 +43,7 @@ npm install
 cargo install cargo-watch          # for dev:server
 
 # Daily dev (two terminals)
-npm run dev                        # Svelte/Vite on :5173
+npm run dev                        # Vue Vapor / Vite on :5173
 npm run dev:server                 # cargo watch → cab serve on :3125
 
 # Foreground server only (NOT for daily dev — conflicts with dev:server)
@@ -56,7 +56,7 @@ cargo run -p cab --bin cab -- serve
 cargo fmt --all -- --check         # Rust format check
 cargo fmt --all                    # Rust format fix
 cargo clippy --workspace --all-targets -- -D warnings
-npm run check                      # Svelte + TypeScript
+npm run check                      # Vue + Vapor + TypeScript
 ```
 
 ### Tests

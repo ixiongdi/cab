@@ -28,7 +28,7 @@ cab-gateway ──┤ 共享 InMemoryStore
   ↓
 cab-srv / src-tauri
   ↓
-SvelteKit 静态资源（build/）
+Vue Vapor 静态资源（web/dist/）
 ```
 
 ## CI 流水线（`.github/workflows/ci.yml`）
@@ -36,7 +36,7 @@ SvelteKit 静态资源（build/）
 | Job             | 步骤                                                                        |
 | --------------- | --------------------------------------------------------------------------- |
 | rust-checks     | `cargo fmt --check` → `cargo clippy -D warnings` → `cargo test --workspace` |
-| frontend-checks | `npm ci` → `svelte-kit sync` → `npm run check` → `npm run build`            |
+| frontend-checks | `npm ci` → `npm run check` → `npm run test:unit` → `npm run build`          |
 
 ## 本地集成验证
 

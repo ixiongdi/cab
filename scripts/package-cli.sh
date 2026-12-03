@@ -10,7 +10,7 @@
 #
 # Expects:
 #   resources/bin/cab[.exe]
-#   resources/ui/   (or build/ as fallback)
+#   resources/ui/   (or web/dist as fallback)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +40,7 @@ fi
 
 bin_dir="${ROOT}/resources/bin"
 ui_src="${ROOT}/resources/ui"
-[[ -d "$ui_src" ]] || ui_src="${ROOT}/build"
+[[ -d "$ui_src" ]] || ui_src="${ROOT}/web/dist"
 
 cab="${bin_dir}/cab${ext}"
 

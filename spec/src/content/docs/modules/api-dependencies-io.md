@@ -62,7 +62,7 @@ order: 4
 
 1. `cab-api` 使用 `utoipa` 注解
 2. `scripts/generate-openapi.sh` 导出至 `spec/src/content/docs/modules/openapi.yaml`
-3. `scripts/generate-api-types.mjs` 生成 `src/lib/api-types.ts`
+3. `web/scripts/generate-api-types.mjs` 生成 `web/src/lib/api-types.ts`
 
 ## 前端 api.ts 方法映射
 

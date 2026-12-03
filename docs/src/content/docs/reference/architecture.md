@@ -16,7 +16,7 @@ graph TD
         Gateway[cab-gateway] --> Services
         Services --> Core[cab-core]
         Services --> DB[cab-db]
-        UI[Static Svelte UI]
+        UI[Static Vue Vapor UI (`web/dist`)]
     end
 
     Agent[Coding Agent CLI] -->|HTTP /v1| Gateway
@@ -32,7 +32,7 @@ graph TD
 | `cab-gui` | Ensures `cab-srv` is running (`cab-cli service install --scope …` / `start`), then WebView → `http://127.0.0.1:{port}/`. First run prompts for user vs system scope if unset. Closing the GUI leaves the daemon running. |
 | `cab-cli` | Daemon install/start/stop (`--scope user                                                                                                                                                                                 | system`) and management API helpers. |
 
-Do **not** run two gateways on the same port. Daily development still uses `npm run dev:server` (one `cab-srv` via cargo watch) + `npm run dev` (Vite on 5173).
+Do **not** run two gateways on the same port. Daily development still uses `npm run dev:server` (one `cab-srv` via cargo watch) + `npm run dev` (Vite on 5173); the SPA calls the API directly, so the two halves share no build step.
 
 ## Crates
 
@@ -45,7 +45,7 @@ Do **not** run two gateways on the same port. Daily development still uses `npm 
 | `cab-api`      | Management REST API (`/api/*`)                                      |
 | `cab-srv`      | Headless daemon — gateway + API + static UI (`crates/cab-server`)   |
 | `cab`          | CLI binary `cab-cli`                                                |
-| `src/`         | Svelte dashboard (served by `cab-srv`)                              |
+| `web/`         | Standalone Vue 3.6 Vapor SPA (served by `cab-srv` in single-binary builds) |
 | `src-tauri/`   | Thin desktop shell                                                  |
 
 ## Request flow
@@ -71,6 +71,6 @@ Deprecated (not used as runtime config): `~/.cab/settings.json`, `~/.cab/state.j
 ## Tech stack
 
 - **Backend**: Rust 2024 Edition, Axum HTTP, async Tokio
-- **Frontend**: Svelte 5, SvelteKit, Vite+
+- **Frontend**: Vue 3.6 Vapor mode, Vite 8, TypeScript (`web/`, API via `VITE_CAB_API_BASE`)
 - **Desktop**: Tauri 2 (thin client over `cab-srv`)
 - **Catalog**: models.dev sync, Artificial Analysis benchmarks

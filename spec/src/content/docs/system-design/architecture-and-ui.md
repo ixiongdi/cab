@@ -9,14 +9,14 @@ order: 2
 
 | 层     | 组件                  | 职责                         |
 | ------ | --------------------- | ---------------------------- |
-| 展示层 | `src/routes/*.svelte` | 配置、监控、i18n、路由预览   |
+| 展示层 | `web/src/pages/*.vue` | 配置、监控、i18n、路由预览   |
 | API 层 | `cab-api`             | REST 薄 adapter              |
 | 网关层 | `cab-gateway`         | 鉴权、协议 adapter、代理执行 |
 | 应用层 | `cab-services`        | 目录同步、路由、Agent 编排   |
 | 领域层 | `cab-core`            | 路由算法、类型               |
 | 持久层 | `cab-db`              | Store、settings/state/logs   |
 
-## 界面菜单结构（`Sidebar.svelte` + `translations.ts`）
+## 界面菜单结构（`web/src/components/Sidebar.vue` + `web/src/lib/translations.ts`）
 
 | 导航项    | 路由         | 功能                               |
 | --------- | ------------ | ---------------------------------- |
