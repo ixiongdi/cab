@@ -19,7 +19,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | --- | --- | --- |
 | providers.json reader | `internal/provider/provider.go` | providers, multi-endpoint, multi-key, groups, baseAPI |
 | providers / keys / accounts | `internal/provider/keys.go`, `account.go` | keys parsed; attempt-based rotation; per-key health/accounts pending |
-| groups | `internal/provider/group.go` | core: members, nesting, manual/ordered; weights/off/match pending |
+| groups | `internal/provider/group.go` | members, nesting, manual/ordered/weighted; match/off; routing modes pending |
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
 | management API | `internal/gui` | read-only providers/groups/routes/gateway |
@@ -42,8 +42,8 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 1. Per-key health and protocol filtering are partial; key rotation is by
    attempt index, not Magpie's routing modes (smart/rotate/use/weight/drain).
 2. Gemini endpoint selection and native Gemini protocol.
-3. Full group fields: `match`, `off`, `weights`, `routing`, `sink`,
-   `firstToken`, `patience`.
+3. Group routing modes (`smart`/`rotate`/`usage`/`weight`/`drain`),
+   `sink`, `firstToken`, `patience`, rules/classifier, affinity.
 4. Persist providers/groups atomically; hot reload; CRUD API.
 5. Differential harness: build Magpie with Go 1.26.8, replay recorded
    requests against both binaries, normalize SSE/usage/error shapes.

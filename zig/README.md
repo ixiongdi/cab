@@ -62,6 +62,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | 请求体 `model` 重写为路由选中的上游模型 | ✅ |
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
 | 供应商多 endpoint / 多 key 轮换 | ✅ 基础轮换 |
+| 路由组 match / off / weighted | ✅ |
 | 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
@@ -156,7 +157,8 @@ Gemini endpoint 暂不参与选路）。字段：
 - 网关认证对 `/v1/*` 生效；`/health` 与管理 API 不鉴权（仅监听本机）。
 - `log_retention_days`：启动/换日时删除更早的每日日志文件；`0` 表示永久保留。
 - `groups[]`：路由组，成员写 `provider/model` 或嵌套 `group/<id>`；`strategy` 为 `ordered` / `weighted` / `manual`。
-  当前 `weighted` 按成员顺序执行，权重字段已保留；`manual` 使用 `pick`（为空取第一个成员）。
+  `weighted` 按权重轮换首个候选；`manual` 使用 `pick`（为空取第一个成员）。
+  `off` 关闭指定成员；`match` 是 `provider/model` glob，匹配到的模型追加在命名成员之后。
 - `routes[]`：`group` 路由到路由组，或直接写 `provider` + `model`；`match` 是请求模型名的 glob（如 `claude-*`）。
 - `routes[].fallback`：路由主候选之后追加的 provider/model；可跨协议。
 - `max_attempts`：单请求最多上游尝试次数（1 关闭重试）。
@@ -207,7 +209,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - Chat 历史 `reasoning_content` 无条件回传，严格的 OpenAI 兼容服务可能需要按 host 关闭
 - 错误事件统一成简单 JSON/`api_error`，未完整复刻各协议的 vendor error 事件
 - 管理 API 目前只读；provider/route/group 的增删改和热加载尚未实现
-- `weighted` 路由组暂按 `ordered` 执行；组级 `match` 模式、权重轮询、组级 affinity 待补
+- `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
+- 组级 affinity、sink、firstToken、patience、rules/classifier 待补
 
 ## Claude Code 无头验证
 

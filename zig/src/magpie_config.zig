@@ -104,22 +104,13 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
     var groups = std.ArrayList(config_mod.Group).empty;
     for (file.groups) |group| {
         if (group.id.len == 0) continue;
-        var members = std.ArrayList([]const u8).empty;
-        for (group.members) |member| {
-            var off = false;
-            for (group.off) |disabled| {
-                if (std.mem.eql(u8, disabled, member)) {
-                    off = true;
-                    break;
-                }
-            }
-            if (!off) try members.append(allocator, try allocator.dupe(u8, member));
-        }
         try groups.append(allocator, .{
             .id = try allocator.dupe(u8, group.id),
             .name = try allocator.dupe(u8, if (group.name.len > 0) group.name else group.id),
             .strategy = if (group.pick.len > 0) .manual else .ordered,
-            .members = members.items,
+            .members = try dupeList(allocator, group.members),
+            .off = try dupeList(allocator, group.off),
+            .match = try dupeList(allocator, group.match),
             .pick = try allocator.dupe(u8, group.pick),
             .enabled = true,
         });
@@ -240,7 +231,8 @@ test "read Magpie providers and groups" {
     try testing.expectEqual(config_mod.ProviderKind.openai, config.providers[0].kind);
     try testing.expectEqualStrings("k1", config.providers[0].api_key);
     try testing.expectEqual(@as(usize, 2), config.groups.len);
-    try testing.expectEqual(@as(usize, 2), config.groups[0].members.len);
+    try testing.expectEqual(@as(usize, 3), config.groups[0].members.len);
+    try testing.expectEqual(@as(usize, 1), config.groups[0].off.len);
     try testing.expectEqual(config_mod.Strategy.manual, config.groups[1].strategy);
     try testing.expectEqualStrings("coding", config.routes[0].group);
 }

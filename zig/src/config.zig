@@ -85,6 +85,11 @@ pub const Group = struct {
     members: []const []const u8 = &.{},
     /// Parallel to `members`; empty means every member weighs one.
     weights: []const u32 = &.{},
+    /// Members switched off, kept in place for a later re-enable.
+    off: []const []const u8 = &.{},
+    /// Glob patterns over `provider/model` whose current models join the
+    /// group after the named members.
+    match: []const []const u8 = &.{},
     /// The member a manual group sends every request to.
     pick: []const u8 = "",
     enabled: bool = true,
@@ -206,6 +211,9 @@ fn validate(config: *const Config) !void {
         if (group.weights.len != 0 and group.weights.len != group.members.len) return error.InvalidJson;
         for (config.groups[0..index]) |other| {
             if (std.mem.eql(u8, group.id, other.id)) return error.InvalidJson;
+        }
+        for (group.match) |pattern| {
+            if (pattern.len == 0) return error.InvalidJson;
         }
         for (group.members) |member| {
             const parsed = parseMember(member) orelse return error.InvalidJson;

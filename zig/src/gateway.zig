@@ -56,6 +56,7 @@ pub const Gateway = struct {
     config: *const Config,
     client: *std.http.Client,
     health: health_mod.Health,
+    rotation_seq: std.atomic.Value(u64) = .init(0),
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -110,7 +111,8 @@ pub const Gateway = struct {
             else => false,
         } else false;
 
-        const resolved = resolveRequest(self.config, requested_model, arena) catch |err| {
+        const rotation = self.rotation_seq.fetchAdd(1, .monotonic);
+        const resolved = resolveRequestRotated(self.config, requested_model, arena, rotation) catch |err| {
             if (err == error.OutOfMemory) {
                 util.respondError(req, .internal_server_error, "api_error", "out of memory");
                 return .{ .status = 500, .bytes_in = body.len };
@@ -855,17 +857,26 @@ pub fn resolveRequest(
     requested: []const u8,
     arena: std.mem.Allocator,
 ) !std.ArrayList(Selection) {
+    return resolveRequestRotated(config, requested, arena, 0);
+}
+
+pub fn resolveRequestRotated(
+    config: *const Config,
+    requested: []const u8,
+    arena: std.mem.Allocator,
+    rotation: u64,
+) !std.ArrayList(Selection) {
     if (config.providers.len == 0) return error.NoProviders;
     const model = std.mem.trim(u8, requested, " \t\r\n");
     var out = std.ArrayList(Selection).empty;
 
     if (isAuto(model)) {
         if (config_mod.findRoute(config, "auto")) |route| {
-            try resolveRouteCandidates(config, route, arena, &out);
+            try resolveRouteCandidates(config, route, arena, &out, rotation);
             return out;
         }
         if (config.routes.len > 0) {
-            try resolveRouteCandidates(config, &config.routes[0], arena, &out);
+            try resolveRouteCandidates(config, &config.routes[0], arena, &out, rotation);
             return out;
         }
         try appendUnique(arena, &out, try firstEnabled(config));
@@ -876,7 +887,7 @@ pub fn resolveRequest(
         const id = model["group/".len..];
         if (config_mod.findGroup(config, id)) |group| {
             var stack: [16][]const u8 = undefined;
-            try expandGroup(config, group, arena, &out, 0, &stack);
+            try expandGroup(config, group, arena, &out, 0, &stack, rotation);
             if (out.items.len > 0) return out;
         }
         return error.ModelNotFound;
@@ -884,13 +895,13 @@ pub fn resolveRequest(
 
     if (config_mod.findGroup(config, model)) |group| {
         var stack: [16][]const u8 = undefined;
-        try expandGroup(config, group, arena, &out, 0, &stack);
+        try expandGroup(config, group, arena, &out, 0, &stack, rotation);
         if (out.items.len > 0) return out;
         return error.ModelNotFound;
     }
 
     if (config_mod.findRoute(config, model)) |route| {
-        try resolveRouteCandidates(config, route, arena, &out);
+        try resolveRouteCandidates(config, route, arena, &out, rotation);
         if (out.items.len > 0) return out;
         return error.ModelNotFound;
     }
@@ -898,7 +909,7 @@ pub fn resolveRequest(
     for (config.routes) |*route| {
         for (route.match) |pattern| {
             if (globMatch(pattern, model)) {
-                try resolveRouteCandidates(config, route, arena, &out);
+                try resolveRouteCandidates(config, route, arena, &out, rotation);
                 if (out.items.len > 0) return out;
                 return error.ModelNotFound;
             }
@@ -946,11 +957,12 @@ fn resolveRouteCandidates(
     route: *const config_mod.Route,
     arena: std.mem.Allocator,
     out: *std.ArrayList(Selection),
+    rotation: u64,
 ) !void {
     if (route.group.len > 0) {
         if (config_mod.findGroup(config, route.group)) |group| {
             var stack: [16][]const u8 = undefined;
-            try expandGroup(config, group, arena, out, 0, &stack);
+            try expandGroup(config, group, arena, out, 0, &stack, rotation);
         }
     } else {
         if (config_mod.findProvider(config, route.provider)) |provider| {
@@ -976,7 +988,8 @@ fn expandGroup(
     out: *std.ArrayList(Selection),
     depth: usize,
     stack: *[16][]const u8,
-) !void {
+    rotation: u64,
+) std.mem.Allocator.Error!void {
     if (!group.enabled or depth >= stack.len) return;
     for (stack[0..depth]) |id| {
         if (std.mem.eql(u8, id, group.id)) return;
@@ -999,14 +1012,55 @@ fn expandGroup(
         } else if (members.len > 1) {
             members = group.members[0..1];
         }
+        try appendMembers(config, group, members, arena, out, depth, stack, rotation);
+        return;
     }
 
+    if (group.strategy == .weighted and group.members.len > 1) {
+        const start = weightedStart(group, rotation);
+        // Members from the weighted start, wrapping around, keep the
+        // fallback order and spread first choices by weight.
+        try appendMembers(config, group, group.members[start..], arena, out, depth, stack, rotation);
+        try appendMembers(config, group, group.members[0..start], arena, out, depth, stack, rotation);
+    } else {
+        try appendMembers(config, group, members, arena, out, depth, stack, rotation);
+    }
+
+    // The group's patterns join after the named members, following the
+    // catalog as Magpie's Group.Match does.
+    if (group.match.len > 0) {
+        for (group.match) |pattern| {
+            for (config.providers) |*provider| {
+                if (!provider.enabled) continue;
+                for (provider.models) |model| {
+                    const id = try std.fmt.allocPrint(arena, "{s}/{s}", .{ provider.id, model });
+                    if (!memberOff(group, id) and globMatch(pattern, id)) {
+                        try appendUnique(arena, out, .{ .provider = provider, .model = model });
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn appendMembers(
+    config: *const Config,
+    group: *const config_mod.Group,
+    members: []const []const u8,
+    arena: std.mem.Allocator,
+    out: *std.ArrayList(Selection),
+    depth: usize,
+    stack: *[16][]const u8,
+    rotation: u64,
+) std.mem.Allocator.Error!void {
     for (members) |member| {
+        if (memberOff(group, member)) continue;
+
         const parsed = config_mod.parseMember(member) orelse continue;
         switch (parsed) {
             .group => |id| {
                 if (config_mod.findGroup(config, id)) |nested| {
-                    try expandGroup(config, nested, arena, out, depth + 1, stack);
+                    try expandGroup(config, nested, arena, out, depth + 1, stack, rotation);
                 }
             },
             .model => |target| {
@@ -1016,6 +1070,31 @@ fn expandGroup(
             },
         }
     }
+}
+
+fn memberOff(group: *const config_mod.Group, member: []const u8) bool {
+    for (group.off) |disabled| {
+        if (std.mem.eql(u8, disabled, member)) return true;
+    }
+    return false;
+}
+
+fn weightedStart(group: *const config_mod.Group, rotation: u64) usize {
+    var total: u64 = 0;
+    for (group.members, 0..) |_, index| total += memberWeight(group, index);
+    if (total == 0) return 0;
+    var slot = rotation % total;
+    for (group.members, 0..) |_, index| {
+        const weight = memberWeight(group, index);
+        if (slot < weight) return index;
+        slot -= weight;
+    }
+    return 0;
+}
+
+fn memberWeight(group: *const config_mod.Group, index: usize) u64 {
+    if (index < group.weights.len and group.weights[index] > 0) return group.weights[index];
+    return 1;
 }
 
 fn appendUnique(arena: std.mem.Allocator, out: *std.ArrayList(Selection), selection: Selection) !void {
@@ -1267,4 +1346,63 @@ test "config rejects unknown group member" {
         \\  "groups": [{"id": "g", "members": ["missing/model"]}]
         \\}
     ));
+}
+
+test "group match patterns and off members" {
+    var parsed = try config_mod.parse(testing.allocator,
+        \\{
+        \\  "providers": [
+        \\    {"id": "a", "base_url": "https://a.example", "models": ["m-a", "m-a2"]},
+        \\    {"id": "b", "kind": "openai", "base_url": "https://b.example", "models": ["m-b"]}
+        \\  ],
+        \\  "groups": [
+        \\    {"id": "matched", "match": ["a/*"], "off": ["a/m-a2"]},
+        \\    {"id": "named", "members": ["a/m-a", "b/m-b"], "off": ["a/m-a"]}
+        \\  ],
+        \\  "routes": [{"name": "auto", "group": "matched"}]
+        \\}
+    );
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const matched = try resolveRequest(&parsed.value, "group/matched", arena);
+    try testing.expectEqual(@as(usize, 1), matched.items.len);
+    try testing.expectEqualStrings("a", matched.items[0].provider.id);
+    try testing.expectEqualStrings("m-a", matched.items[0].model);
+
+    _ = arena_state.reset(.retain_capacity);
+    const named = try resolveRequest(&parsed.value, "group/named", arena);
+    try testing.expectEqual(@as(usize, 1), named.items.len);
+    try testing.expectEqualStrings("b", named.items[0].provider.id);
+}
+
+test "weighted group spreads the first candidate" {
+    var parsed = try config_mod.parse(testing.allocator,
+        \\{
+        \\  "providers": [
+        \\    {"id": "a", "base_url": "https://a.example", "models": ["m-a"]},
+        \\    {"id": "b", "kind": "openai", "base_url": "https://b.example", "models": ["m-b"]}
+        \\  ],
+        \\  "groups": [
+        \\    {"id": "w", "strategy": "weighted", "members": ["a/m-a", "b/m-b"], "weights": [1, 3]}
+        \\  ],
+        \\  "routes": [{"name": "auto", "group": "w"}]
+        \\}
+    );
+    defer parsed.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const first_ids = [_][]const u8{ "a", "b", "b", "b" };
+    for (first_ids, 0..) |want, rotation| {
+        _ = arena_state.reset(.retain_capacity);
+        const list = try resolveRequestRotated(&parsed.value, "auto", arena, rotation);
+        try testing.expectEqual(@as(usize, 2), list.items.len);
+        try testing.expectEqualStrings(want, list.items[0].provider.id);
+    }
 }
