@@ -51,6 +51,7 @@ pub fn main(init: std.process.Init) !void {
 
     var config_path: ?[]const u8 = null;
     var magpie_path: ?[]const u8 = null;
+    var command: ?[]const u8 = null;
     var host_override: ?[]const u8 = null;
     var port_override: ?u16 = null;
     var do_init = false;
@@ -74,6 +75,9 @@ pub fn main(init: std.process.Init) !void {
             const value = args.next() orelse return usageError("--port requires a number");
             port_override = std.fmt.parseInt(u16, value, 10) catch
                 return usageError("--port must be an integer between 1 and 65535");
+        } else if (arg.len > 0 and arg[0] != '-') {
+            if (command != null) return usageError("only one command may be given");
+            command = arg;
         } else {
             return usageError("unknown argument");
         }
@@ -118,6 +122,11 @@ pub fn main(init: std.process.Init) !void {
     if (host_override) |host| config.host = host;
     if (port_override) |port| config.port = port;
 
+    if (command) |name| {
+        try printCommand(io, allocator, name, config);
+        return;
+    }
+
     const log_dir = if (config.log_dir.len > 0)
         config.log_dir
     else
@@ -148,6 +157,70 @@ pub fn main(init: std.process.Init) !void {
         .store = store,
     };
     try server.run();
+}
+
+fn printCommand(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    name: []const u8,
+    config: *const config_mod.Config,
+) !void {
+    const stdout = std.Io.File.stdout();
+    if (std.mem.eql(u8, name, "providers")) {
+        for (config.providers) |provider| {
+            const line = try std.fmt.allocPrint(allocator, "{s} {s} {s} {s} models={d}", .{
+                provider.id,
+                if (provider.name.len > 0) provider.name else provider.id,
+                @tagName(provider.kind),
+                if (provider.enabled) "on" else "off",
+                provider.models.len,
+            });
+            defer allocator.free(line);
+            try stdout.writeStreamingAll(io, line);
+            try stdout.writeStreamingAll(io, "\n");
+        }
+        return;
+    }
+    if (std.mem.eql(u8, name, "groups")) {
+        for (config.groups) |group| {
+            const line = try std.fmt.allocPrint(allocator, "{s} {s} {s} members={d}", .{
+                group.id,
+                if (group.name.len > 0) group.name else group.id,
+                @tagName(group.strategy),
+                group.members.len,
+            });
+            defer allocator.free(line);
+            try stdout.writeStreamingAll(io, line);
+            try stdout.writeStreamingAll(io, "\n");
+        }
+        return;
+    }
+    if (std.mem.eql(u8, name, "routes")) {
+        for (config.routes) |route| {
+            const target = if (route.group.len > 0)
+                try std.fmt.allocPrint(allocator, "group/{s}", .{route.group})
+            else
+                try std.fmt.allocPrint(allocator, "{s}/{s}", .{ route.provider, route.model });
+            defer allocator.free(target);
+            const line = try std.fmt.allocPrint(allocator, "{s} {s}", .{ route.name, target });
+            defer allocator.free(line);
+            try stdout.writeStreamingAll(io, line);
+            try stdout.writeStreamingAll(io, "\n");
+        }
+        return;
+    }
+    if (std.mem.eql(u8, name, "gateway")) {
+        const line = try std.fmt.allocPrint(
+            allocator,
+            "http://{s}:{d} version={s} providers={d} groups={d} routes={d}",
+            .{ config.host, config.port, version, config.providers.len, config.groups.len, config.routes.len },
+        );
+        defer allocator.free(line);
+        try stdout.writeStreamingAll(io, line);
+        try stdout.writeStreamingAll(io, "\n");
+        return;
+    }
+    return usageError("unknown command; use providers, groups, routes, or gateway");
 }
 
 fn defaultConfigPath(arena: std.mem.Allocator, init: std.process.Init) ![]const u8 {

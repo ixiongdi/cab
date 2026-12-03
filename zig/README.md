@@ -65,6 +65,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | per-key 健康冷却、key 级协议过滤 | ✅ |
 | 路由组 match / off / weighted | ✅ |
 | 供应商 / 路由 / 路由组 / 网关管理 API（只读） | ✅ |
+| CLI：`providers` / `groups` / `routes` / `gateway` | ✅ 只读 |
 | 翻译层的 thinking / tool_call / tool_result / usage | ✅ 常见形状 |
 | 配置：JSON（含 provider / route / key / 日志目录） | ✅ 纯 std.json |
 | 上游 HTTPS（系统 CA）、`HTTP(S)_PROXY` 环境变量 | ✅ std.http.Client |
@@ -91,6 +92,12 @@ zig build test
 
 # 或直接读取 Magpie 的 providers.json（供应商 + 路由组）
 ./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json"
+
+# 只读 CLI
+./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json" providers
+./zig-out/bin/cabz.exe --config ~/.cabz/config.json groups
+./zig-out/bin/cabz.exe --config ~/.cabz/config.json routes
+./zig-out/bin/cabz.exe --config ~/.cabz/config.json gateway
 ```
 
 按仓库约定，3125 上只能有一个网关实例。切换测试时先停掉 Rust 的 `dev:server`，

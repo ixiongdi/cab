@@ -23,7 +23,7 @@ Method follows the tsc/Bun pattern: **port, don't redesign**.
 | routing / fallback | `internal/gateway/routing.go`, `fallback.go` | core candidates, retry, health, fallback |
 | gateway | `internal/gateway/gateway.go` | core HTTP/SSE, Anthropic/Chat/Responses |
 | management API | `internal/gui` | read-only providers/groups/routes/gateway |
-| CLI | `internal/cli` | `--config`, `--magpie`, `--init`, run |
+| CLI | `internal/cli` | `--config`, `--magpie`, `--init`, run; read-only `providers`/`groups`/`routes`/`gateway` |
 | GUI (Wails) | `internal/gui` | not ported; decision pending |
 | plugins / MCP / artifacts | `internal/plugin`, `internal/artifact` | not ported |
 | agents / sessions / catalog | `internal/agent`, `internal/sessions`, `internal/catalog` | not ported |
