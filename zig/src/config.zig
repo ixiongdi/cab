@@ -55,6 +55,8 @@ pub const Provider = struct {
     keys: []const Key = &.{},
     /// Magpie's key routing: "" (smart), order, rotate, usage, weight, drain.
     routing: []const u8 = "",
+    /// 429 with quota left goes behind the other providers.
+    sink: bool = false,
     auth: Auth = .auto,
     models: []const []const u8 = &.{},
     /// Extra upstream headers, e.g. anthropic-beta.

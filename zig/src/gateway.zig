@@ -253,7 +253,13 @@ pub const Gateway = struct {
                     return outcome;
                 },
                 .retry => |info| {
-                    self.health.recordFailure(candidate.provider.id, info.retry_after_ms);
+                    const sink = info.status == 429 and (candidate.provider.sink or
+                        (selected_group != null and selected_group.?.sink));
+                    if (sink) {
+                        self.health.sink(candidate.provider.id, 60);
+                    } else {
+                        self.health.recordFailure(candidate.provider.id, info.retry_after_ms);
+                    }
                     self.key_health.recordFailure(candidate.provider.id, key, info.retry_after_ms);
                     last_status = info.status;
                     last_message = info.message;
@@ -282,12 +288,23 @@ pub const Gateway = struct {
         // Healthy candidates first, resting ones at the back. If every
         // candidate is resting, keep the original order and try anyway.
         var healthy = std.ArrayList(Selection).empty;
+        var sunk = std.ArrayList(Selection).empty;
         var resting = std.ArrayList(Selection).empty;
         for (list.items) |candidate| {
-            const target = if (self.health.isAvailable(candidate.provider.id)) &healthy else &resting;
+            const target = if (!self.health.isAvailable(candidate.provider.id))
+                &resting
+            else if (self.health.isSunk(candidate.provider.id))
+                &sunk
+            else
+                &healthy;
             try target.append(arena, candidate);
         }
-        if (healthy.items.len == 0) return list;
+        if (healthy.items.len == 0) {
+            try healthy.appendSlice(arena, sunk.items);
+            try healthy.appendSlice(arena, resting.items);
+            return healthy;
+        }
+        try healthy.appendSlice(arena, sunk.items);
         try healthy.appendSlice(arena, resting.items);
         return healthy;
     }

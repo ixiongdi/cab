@@ -63,7 +63,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 | Anthropic / Chat / Responses 三种协议任意组合互转 | ✅ 请求 + 非流式 + SSE |
 | 供应商多 endpoint / 多 key 轮换 | ✅ |
 | per-key 健康冷却、key 级协议过滤 | ✅ |
-| 路由组 match / off / weighted / patience / firstToken | ✅ firstToken（同协议流式） |
+| 路由组 match / off / weighted / patience / firstToken / sink | ✅ firstToken 同协议、sink 429 排队 |
 | `auto/<model>` found group、`/v1/models` 组/auto 条目 | ✅ |
 | 会话 affinity（provider/model/key 粘滞，auto/strict/off，TTL 清理） | ✅ 持久化 |
 | 供应商 / 路由组 / 路由 CRUD + 原子持久化 + 热加载 | ✅ |
@@ -235,7 +235,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - affinity 已落盘，但仍是简单 JSON 重写；没有 Magpie 的 30 分钟会话清理/窗口
 - key 已按 hash 粘滞；账号（accounts）粘滞待补
 - 组级 `patience` 已按重试次数近似；`firstToken` 已在同协议流式路径生效
-- `sink` 仍只有字段；翻译路径的 firstToken 待补
+- `sink` 已生效：429 时匹配 provider/group 的 sink 会排到队尾 60s
+- 翻译路径的 firstToken、rules/classifier 待补
 - 组级 rules/classifier 待补
 - key 路由的 `smart` / `usage` / `drain` 是 rotate/weight 近似；没有 per-key usage 统计
 

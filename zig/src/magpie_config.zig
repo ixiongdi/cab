@@ -29,6 +29,7 @@ pub const Provider = struct {
     models: []const []const u8 = &.{},
     fallback: []const []const u8 = &.{},
     routing: []const u8 = "",
+    sink: bool = false,
     off: bool = false,
 };
 
@@ -99,6 +100,7 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
             .api_key = try allocator.dupe(u8, api_key),
             .keys = try mapKeys(allocator, provider.keys),
             .routing = try allocator.dupe(u8, provider.routing),
+            .sink = provider.sink,
             .auth = .bearer,
             .models = try dupeList(allocator, provider.models),
             .enabled = true,

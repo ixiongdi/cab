@@ -9,6 +9,7 @@ pub const Health = struct {
     allocator: std.mem.Allocator,
     mutex: std.Io.Mutex = .init,
     entries: std.StringHashMap(Entry),
+    sunk: std.StringHashMap(i64),
     cooldown_ms: i64,
 
     const Entry = struct {
@@ -21,12 +22,27 @@ pub const Health = struct {
             .io = io,
             .allocator = allocator,
             .entries = std.StringHashMap(Entry).init(allocator),
+            .sunk = std.StringHashMap(i64).init(allocator),
             .cooldown_ms = @as(i64, @intCast(cooldown_seconds)) * 1000,
         };
     }
 
     pub fn deinit(self: *Health) void {
         self.entries.deinit();
+        self.sunk.deinit();
+    }
+
+    pub fn isSunk(self: *Health, provider_id: []const u8) bool {
+        self.mutex.lock(self.io) catch return false;
+        defer self.mutex.unlock(self.io);
+        const until = self.sunk.get(provider_id) orelse return false;
+        return self.nowMs() < until;
+    }
+
+    pub fn sink(self: *Health, provider_id: []const u8, seconds: u32) void {
+        self.mutex.lock(self.io) catch return;
+        defer self.mutex.unlock(self.io);
+        self.sunk.put(provider_id, self.nowMs() + @as(i64, @intCast(seconds)) * 1000) catch {};
     }
 
     pub fn isAvailable(self: *Health, provider_id: []const u8) bool {
@@ -45,6 +61,7 @@ pub const Health = struct {
             entry.failures = 0;
             entry.cooldown_until_ms = 0;
         }
+        _ = self.sunk.remove(provider_id);
     }
 
     /// `retry_after_ms` is the upstream's own wait, when it named one.
