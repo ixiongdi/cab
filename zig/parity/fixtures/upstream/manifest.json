@@ -1,0 +1,41 @@
+{
+  "rules": [
+    {
+      "name": "anthropic-count-tokens",
+      "path_prefix": "/v1/messages/count_tokens",
+      "json": "count_tokens.json",
+      "json_content_type": "application/json"
+    },
+    {
+      "name": "anthropic",
+      "path_prefix": "/v1/messages",
+      "json": "anthropic_ok.json",
+      "sse": "anthropic_ok.sse"
+    },
+    {
+      "name": "chat",
+      "path_prefix": "/v1/chat/completions",
+      "json": "chat_ok.json",
+      "sse": "chat_ok.sse"
+    },
+    {
+      "name": "responses",
+      "path_prefix": "/v1/responses",
+      "json": "responses_ok.json",
+      "sse": "responses_ok.sse"
+    },
+    {
+      "name": "gemini",
+      "path_prefix": "/v1beta/models/",
+      "json": "gemini_ok.json",
+      "sse": "gemini_ok.sse",
+      "sse_path_contains": [":streamGenerateContent"],
+      "sse_query": { "alt": "sse" }
+    },
+    {
+      "name": "models",
+      "path_prefix": "/v1/models",
+      "json": "models.json"
+    }
+  ]
+}

@@ -1,10 +1,69 @@
 const std = @import("std");
 
-pub const cors_headers = [_]std.http.Header{
-    .{ .name = "access-control-allow-origin", .value = "*" },
-    .{ .name = "access-control-allow-headers", .value = "authorization, content-type, x-api-key, anthropic-version, anthropic-beta, openai-beta" },
-    .{ .name = "access-control-allow-methods", .value = "GET, POST, OPTIONS" },
-};
+pub const cors_allow_headers = "authorization, content-type, x-api-key, anthropic-version, anthropic-beta, openai-beta";
+pub const cors_allow_methods = "GET, POST, OPTIONS";
+
+/// A page on this computer: the dashboard's Vite server (localhost:5173)
+/// or anything else served from loopback. `Origin: null` and other sites
+/// are not local, so their scripts can neither read nor preflight the
+/// management API.
+fn localOrigin(origin: []const u8) bool {
+    var value = std.mem.trim(u8, origin, " \t");
+    if (std.ascii.startsWithIgnoreCase(value, "http://")) {
+        value = value["http://".len..];
+    } else if (std.ascii.startsWithIgnoreCase(value, "https://")) {
+        value = value["https://".len..];
+    } else {
+        return false;
+    }
+    if (std.mem.findScalar(u8, value, '/')) |i| value = value[0..i];
+    var host = value;
+    if (host.len > 0 and host[0] == '[') {
+        const end = std.mem.findScalar(u8, host, ']') orelse return false;
+        host = host[1..end];
+    } else if (std.mem.lastIndexOfScalar(u8, host, ':')) |i| {
+        host = host[0..i];
+    }
+    return std.ascii.eqlIgnoreCase(host, "localhost") or
+        std.mem.eql(u8, host, "127.0.0.1") or
+        std.mem.eql(u8, host, "::1");
+}
+
+/// The CORS grant for the request this thread is serving. The Origin is
+/// copied before the body is read, because iterating headers is only valid
+/// while the head is intact; one thread serves one connection's requests in
+/// order, so the buffer cannot race.
+threadlocal var origin_storage: [512]u8 = undefined;
+threadlocal var origin_len: usize = 0;
+
+/// Remember this request's Origin for later responses on this thread. Call
+/// at the start of request handling, before any body read.
+pub fn captureOrigin(req: *const std.http.Server.Request) void {
+    origin_len = 0;
+    const origin = headerValue(req, "origin") orelse return;
+    if (origin.len == 0 or origin.len > origin_storage.len) return;
+    @memcpy(origin_storage[0..origin.len], origin);
+    origin_len = origin.len;
+}
+
+/// The CORS headers a response may carry: the allow lists, and an origin
+/// grant only for a loopback page (echoed, with Vary). The storage must
+/// live for the duration of respond().
+pub fn corsHeaders(storage: *[4]std.http.Header) []const std.http.Header {
+    storage[0] = .{ .name = "access-control-allow-headers", .value = cors_allow_headers };
+    storage[1] = .{ .name = "access-control-allow-methods", .value = cors_allow_methods };
+    var count: usize = 2;
+    if (origin_len > 0) {
+        const origin = origin_storage[0..origin_len];
+        if (localOrigin(origin)) {
+            storage[2] = .{ .name = "access-control-allow-origin", .value = origin };
+            count = 3;
+        }
+        storage[count] = .{ .name = "vary", .value = "origin" };
+        count += 1;
+    }
+    return storage[0..count];
+}
 
 /// The path portion of an HTTP request target, without the query string.
 pub fn pathOf(target: []const u8) []const u8 {
@@ -184,6 +243,8 @@ test "header snapshot" {
 }
 
 pub fn headerValueInHead(head_bytes: []const u8, name: []const u8) ?[]const u8 {
+    // HeaderIterator expects at least one CRLF-terminated line.
+    if (std.mem.find(u8, head_bytes, "\r\n") == null) return null;
     var it = std.http.HeaderIterator.init(head_bytes);
     while (it.next()) |header| {
         if (std.ascii.eqlIgnoreCase(header.name, name)) return header.value;
@@ -255,15 +316,36 @@ pub fn respondJson(
     status: std.http.Status,
     body: []const u8,
 ) !void {
-    // The header slice only needs to live for the duration of respond().
-    var storage: [cors_headers.len + 1]std.http.Header = undefined;
+    // The header slices only need to live for the duration of respond().
+    var cors_storage: [4]std.http.Header = undefined;
+    const cors = corsHeaders(&cors_storage);
+    var storage: [5]std.http.Header = undefined;
     storage[0] = .{ .name = "content-type", .value = "application/json" };
-    for (cors_headers, 0..) |header, i| {
-        storage[i + 1] = header;
-    }
+    @memcpy(storage[1..][0..cors.len], cors);
     try req.respond(body, .{
         .status = status,
-        .extra_headers = &storage,
+        .extra_headers = storage[0 .. 1 + cors.len],
+    });
+}
+
+/// Like respondJson, with headers the caller owns (they only need to live
+/// for the call). The CORS grant is added after the caller's headers.
+pub fn respondJsonExtra(
+    req: *std.http.Server.Request,
+    status: std.http.Status,
+    body: []const u8,
+    extra: []const std.http.Header,
+) !void {
+    var cors_storage: [4]std.http.Header = undefined;
+    const cors = corsHeaders(&cors_storage);
+    var storage: [10]std.http.Header = undefined;
+    std.debug.assert(extra.len + cors.len + 1 <= storage.len);
+    storage[0] = .{ .name = "content-type", .value = "application/json" };
+    @memcpy(storage[1..][0..extra.len], extra);
+    @memcpy(storage[1 + extra.len ..][0..cors.len], cors);
+    try req.respond(body, .{
+        .status = status,
+        .extra_headers = storage[0 .. 1 + extra.len + cors.len],
     });
 }
 
@@ -290,6 +372,19 @@ test "path and query" {
     try std.testing.expectEqualStrings("?x=1", queryOf("/v1/messages?x=1"));
     try std.testing.expectEqualStrings("/v1/messages", pathOf("/v1/messages"));
     try std.testing.expectEqualStrings("", queryOf("/v1/messages"));
+}
+
+test "only loopback origins are granted CORS" {
+    try std.testing.expect(localOrigin("http://localhost:5173"));
+    try std.testing.expect(localOrigin("https://localhost"));
+    try std.testing.expect(localOrigin("http://127.0.0.1:5173"));
+    try std.testing.expect(localOrigin("https://[::1]:5173"));
+    try std.testing.expect(localOrigin("HTTP://LOCALHOST:5173"));
+    try std.testing.expect(!localOrigin("http://localhost.evil.example"));
+    try std.testing.expect(!localOrigin("http://127.0.0.1.evil.example"));
+    try std.testing.expect(!localOrigin("https://evil.example"));
+    try std.testing.expect(!localOrigin("null"));
+    try std.testing.expect(!localOrigin(""));
 }
 
 test "constant time equality" {

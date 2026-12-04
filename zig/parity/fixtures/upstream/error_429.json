@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "stub: rate limited",
+    "type": "rate_limit_error",
+    "code": "rate_limit_exceeded"
+  }
+}

@@ -31,6 +31,12 @@ pub const Provider = struct {
     routing: []const u8 = "",
     sink: bool = false,
     off: bool = false,
+    /// Magpie's `patience` seconds: -1 waits no patience round, 0 follows
+    /// the group's (or the 60s default), positive is capped at 240.
+    patience: i32 = 0,
+    /// Magpie's `authHeader`: "" sends both x-api-key and Authorization,
+    /// "x-api-key" or "bearer" narrows it to one.
+    authHeader: []const u8 = "",
 };
 
 pub const Group = struct {
@@ -44,7 +50,7 @@ pub const Group = struct {
     strategy: []const u8 = "",
     sink: bool = false,
     firstToken: u32 = 0,
-    patience: u32 = 0,
+    patience: i32 = 0,
 };
 
 pub const File = struct {
@@ -101,7 +107,11 @@ pub fn toConfig(allocator: std.mem.Allocator, file: File) !config_mod.Config {
             .keys = try mapKeys(allocator, provider.keys),
             .routing = try allocator.dupe(u8, provider.routing),
             .sink = provider.sink,
-            .auth = .bearer,
+            .patience = provider.patience,
+            // Magpie's default for a third-party Anthropic API: the key in
+            // both x-api-key and Authorization (authHeader narrows it to
+            // one); Chat/Responses use Bearer.
+            .auth = authMode(provider.authHeader),
             .models = try dupeList(allocator, provider.models),
             .enabled = true,
         });
@@ -162,6 +172,16 @@ const Endpoint = struct {
     kind: config_mod.ProviderKind,
     url: []const u8,
 };
+
+/// Magpie's `authHeader`: "" sends the key in both x-api-key and
+/// Authorization (its default for a third-party Anthropic API),
+/// "x-api-key" and "bearer" narrow it to one. Any other value falls back
+/// to both, as Magpie's switch does.
+fn authMode(value: []const u8) config_mod.Auth {
+    if (std.mem.eql(u8, value, "x-api-key")) return .x_api_key;
+    if (std.mem.eql(u8, value, "bearer")) return .bearer;
+    return .both;
+}
 
 fn chooseEndpoint(provider: Provider) ?Endpoint {
     // The user's Base API pick wins when it points at a URL they set.
@@ -258,4 +278,11 @@ test "base API pick wins" {
     try testing.expectEqualStrings("anthropic", file.providers[0].baseAPI);
     const config = try toConfig(arena, file);
     try testing.expectEqual(config_mod.ProviderKind.anthropic, config.providers[0].kind);
+}
+
+test "authHeader maps to Magpie's header choice" {
+    try testing.expectEqual(config_mod.Auth.both, authMode(""));
+    try testing.expectEqual(config_mod.Auth.x_api_key, authMode("x-api-key"));
+    try testing.expectEqual(config_mod.Auth.bearer, authMode("bearer"));
+    try testing.expectEqual(config_mod.Auth.both, authMode("anything else"));
 }

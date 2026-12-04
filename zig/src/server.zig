@@ -68,7 +68,7 @@ const GroupView = struct {
     pick: []const u8,
     sink: bool,
     first_token: u32,
-    patience: u32,
+    patience: i32,
     enabled: bool,
 };
 
@@ -182,6 +182,7 @@ pub const Server = struct {
 
     fn handleRequest(self: *Server, request: *std.http.Server.Request) !void {
         const started = std.Io.Timestamp.now(self.io, .awake);
+        util.captureOrigin(request);
 
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
@@ -242,9 +243,11 @@ pub const Server = struct {
         }
 
         if (request.head.method == .OPTIONS) {
+            var cors_storage: [4]std.http.Header = undefined;
+            const cors = util.corsHeaders(&cors_storage);
             try request.respond("", .{
                 .status = .no_content,
-                .extra_headers = &util.cors_headers,
+                .extra_headers = cors,
             });
             outcome.status = 204;
             return;

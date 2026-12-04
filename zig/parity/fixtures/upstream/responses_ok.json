@@ -1,0 +1,27 @@
+{
+  "id": "resp_stub_1",
+  "object": "response",
+  "created_at": 1700000000,
+  "status": "completed",
+  "model": "stub-model",
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_stub_1",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "PONG",
+          "annotations": []
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 2,
+    "total_tokens": 14
+  }
+}

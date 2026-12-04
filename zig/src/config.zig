@@ -17,6 +17,10 @@ pub const ProviderKind = enum {
 pub const Auth = enum {
     /// Pick based on provider kind: x-api-key for Anthropic, bearer for OpenAI.
     auto,
+    /// Magpie's default for a third-party Anthropic API: the key in both
+    /// x-api-key and Authorization. Chat/Responses still get Bearer, and
+    /// Anthropic's own API gets x-api-key alone.
+    both,
     x_api_key,
     bearer,
 };
@@ -57,6 +61,9 @@ pub const Provider = struct {
     routing: []const u8 = "",
     /// 429 with quota left goes behind the other providers.
     sink: bool = false,
+    /// Magpie's `patience` seconds: -1 waits no patience round, 0 follows
+    /// the group's (or the 60s default), positive is capped at 240.
+    patience: i32 = 0,
     auth: Auth = .auto,
     models: []const []const u8 = &.{},
     /// Extra upstream headers, e.g. anthropic-beta.
@@ -112,8 +119,10 @@ pub const Group = struct {
     sink: bool = false,
     /// Seconds to wait for the first streamed token (kept for the next port).
     first_token: u32 = 0,
-    /// Seconds to keep retrying after every member failed retryably.
-    patience: u32 = 0,
+    /// Seconds to keep retrying after every member failed retryably;
+    /// -1 turns patience off, 0 follows Magpie's GroupPatience setting
+    /// (unported, so 60s).
+    patience: i32 = 0,
     enabled: bool = true,
 };
 

@@ -1,19 +1,34 @@
 //! Model selection and upstream proxying.
 //!
-//! Same-protocol requests are relayed byte for byte. Anthropic Messages and
-//! OpenAI Chat Completions are translated in both directions (request,
-//! non-streaming response, and SSE) through the protocol/ IR.
+//! Same-protocol requests are relayed byte for byte. Anthropic Messages,
+//! OpenAI Chat Completions and Responses are translated in both directions
+//! (request, non-streaming response, and SSE) through the protocol/ IR.
+//!
+//! The retry loop is Magpie's (see `retry.zig`): the same last candidate is
+//! asked again after 1s, 2s, 4s (or the vendor's Retry-After, up to 8s),
+//! three times for a 429 and twice for a busy 5xx; then its patience budget
+//! (the provider's own, else the group's, else 60s) keeps every busy member
+//! asked in rounds of 2s, 4s, 8s, 16s, then 30s. A streaming agent is kept
+//! alive with SSE comments through a pause, which commits the stream's 200
+//! (Magpie's holdWriter), so what follows is the stream's error, never a
+//! status. A vendor's error is answered with its body kept byte for byte
+//! but for the message (`error_shape.keptError`), or rebuilt in the
+//! client's shape when the upstream speaks another protocol.
 
 const std = @import("std");
 const config_mod = @import("config.zig");
 const anthropic_mod = @import("protocol/anthropic.zig");
 const affinity_mod = @import("affinity.zig");
 const config_store_mod = @import("config_store.zig");
+const error_shape = @import("error_shape.zig");
 const health_mod = @import("health.zig");
 const key_health_mod = @import("key_health.zig");
 const chat_mod = @import("protocol/chat.zig");
 const ir = @import("protocol/ir.zig");
+const member_mod = @import("member.zig");
+const phase_mod = @import("phase.zig");
 const responses_mod = @import("protocol/responses.zig");
+const retry_mod = @import("retry.zig");
 const translate_mod = @import("protocol/translate.zig");
 const usage_mod = @import("usage.zig");
 const util = @import("util.zig");
@@ -40,12 +55,183 @@ const RetryInfo = struct {
     status: u16,
     message: []const u8 = "upstream error",
     retry_after_ms: i64 = 0,
+    /// A status error's vendor body, kept for the final answer (Magpie's
+    /// writeVendorErrorFrom: the vendor's bytes but for its message).
+    body: []const u8 = "",
+    content_type: []const u8 = "",
+    /// The vendor's response head bytes, for the request id and Retry-After.
+    head: []const u8 = "",
+    /// The failure came in a 200 stream's error event, not a status.
+    stream_error: bool = false,
+    /// A stream error's raw bytes, held until the reply's fate is known.
+    held: []const u8 = "",
+    /// The provider rests after it (Magpie rests on retryable failures,
+    /// not on a request the vendor refused as malformed).
+    rest: bool = true,
+};
+
+/// The last failed try, as the final answer needs it.
+const Failure = struct {
+    info: RetryInfo,
+    selection: Selection,
+    upstream: ir.Protocol,
 };
 
 const Attempt = union(enum) {
     done: Outcome,
     retry: RetryInfo,
 };
+
+/// Magpie's keepHeldAfter: how long a held stream waits before its agent
+/// is first kept alive with a comment.
+const held_after_ms: i64 = 3000;
+/// Magpie's keepHeldEvery: the longest a held stream's agent goes without
+/// a comment once it has its 200.
+const held_every_ms: i64 = 5000;
+
+/// The agent's reply: committed on the first content the upstream sends, or
+/// earlier by a keepalive through a pause (Magpie's holdWriter), after which
+/// no try can change its status.
+const Downstream = struct {
+    req: *std.http.Server.Request,
+    buffer: [16 * 1024]u8 = undefined,
+    writer: ?std.http.BodyWriter = null,
+    started: bool = false,
+    last_keepalive_ms: i64 = 0,
+
+    fn begin(self: *Downstream, status_code: u16, headers: []const std.http.Header) bool {
+        if (self.started) return true;
+        self.writer = self.req.respondStreaming(&self.buffer, .{
+            .respond_options = .{
+                .status = util.statusFromCode(status_code),
+                .extra_headers = headers,
+            },
+        }) catch |err| {
+            std.log.debug("downstream streaming head failed: {t}", .{err});
+            return false;
+        };
+        self.started = true;
+        return true;
+    }
+
+    /// Magpie's keepAlive: the stream's 200 (content-type only) and a
+    /// comment, no event of any protocol. false: the agent went away.
+    fn keepAlive(self: *Downstream, now_ms: i64) bool {
+        if (now_ms - self.last_keepalive_ms < held_every_ms) return true;
+        if (!self.begin(200, &.{
+            .{ .name = "content-type", .value = "text/event-stream; charset=utf-8" },
+        })) return false;
+        if (self.writer) |*w| {
+            w.writer.writeAll(": keepalive\n") catch return false;
+            w.writer.flush() catch return false;
+            w.flush() catch return false;
+        }
+        self.last_keepalive_ms = now_ms;
+        return true;
+    }
+
+    fn write(self: *Downstream, bytes: []const u8) bool {
+        if (self.writer) |*w| {
+            w.writer.writeAll(bytes) catch return false;
+            return true;
+        }
+        return false;
+    }
+
+    fn flush(self: *Downstream) void {
+        if (self.writer) |*w| {
+            w.writer.flush() catch return;
+            w.flush() catch {};
+        }
+    }
+
+    fn end(self: *Downstream) void {
+        if (self.writer) |*w| w.end() catch {};
+        self.writer = null;
+    }
+};
+
+fn clockNow(io: std.Io) i64 {
+    return std.Io.Clock.real.now(io).toMilliseconds();
+}
+
+/// Magpie's noteBusy: a member that failed in a way that passes joins the
+/// round's busy list once (its rest key, here provider and model), ready
+/// when its Retry-After says.
+fn noteBusy(
+    list: *std.ArrayList(retry_mod.Busy),
+    selections: *std.ArrayList(Selection),
+    arena: std.mem.Allocator,
+    candidate: Selection,
+    info: RetryInfo,
+    now_ms: i64,
+) void {
+    for (selections.items) |seen| {
+        if (std.mem.eql(u8, seen.provider.id, candidate.provider.id) and
+            std.mem.eql(u8, seen.model, candidate.model))
+        {
+            return;
+        }
+    }
+    list.append(arena, .{
+        .ready_ms = now_ms + @max(0, info.retry_after_ms),
+        .patience_s = candidate.provider.patience,
+    }) catch return;
+    selections.append(arena, candidate) catch {};
+}
+
+/// Magpie's pauseUntilReaddressed (keep_alive false) and pauseAlive (true):
+/// wait out the pause; while the request has gone keepHeldAfter without a
+/// word, a streaming agent is kept alive with a comment, which commits the
+/// stream's 200. false: the agent's connection failed.
+fn pauseFor(
+    self: *Gateway,
+    downstream: *Downstream,
+    keep_alive: bool,
+    started_ms: i64,
+    wait_ms: i64,
+) bool {
+    const until = clockNow(self.io) + @max(0, wait_ms);
+    while (true) {
+        const now = clockNow(self.io);
+        if (keep_alive and now - started_ms >= held_after_ms) {
+            if (!downstream.keepAlive(now)) return false;
+        }
+        if (now >= until) return true;
+        const step = @min(@as(i64, 1000), until - now);
+        std.Io.sleep(self.io, .fromMilliseconds(step), .awake) catch {};
+    }
+}
+
+/// An error event in the client's protocol for a stream whose 200 already
+/// went out and whose try left no vendor event to relay (Magpie's
+/// streamError, its three shapes).
+fn synthesizeStreamError(
+    arena: std.mem.Allocator,
+    proto: ir.Protocol,
+    status: u16,
+    message: []const u8,
+) []const u8 {
+    const text = std.json.Stringify.valueAlloc(arena, message, .{}) catch "\"upstream failed\"";
+    const typ = error_shape.errorTypeFor(status);
+    return switch (proto) {
+        .anthropic => std.fmt.allocPrint(
+            arena,
+            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"{s}\",\"message\":{s}}}}}\n\n",
+            .{ typ, text },
+        ) catch "",
+        .chat => std.fmt.allocPrint(
+            arena,
+            "data: {{\"error\":{{\"message\":{s},\"type\":\"{s}\"}}}}\n\n",
+            .{ text, typ },
+        ) catch "",
+        .responses => std.fmt.allocPrint(
+            arena,
+            "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{{\"code\":\"server_error\",\"message\":{s}}}}}}}\n\n",
+            .{text},
+        ) catch "",
+    };
+}
 
 pub const SelectError = error{
     NoProviders,
@@ -142,41 +328,44 @@ pub const Gateway = struct {
         const session = util.affinitySession(headers);
         var affinity_pin: ?affinity_mod.Pin = null;
         if (session) |session_id| {
-            if (self.affinity.get(session_id)) |pin| {
-                affinity_pin = pin;
-                var pinned: ?Selection = null;
-                for (resolved.items) |candidate| {
-                    if (std.mem.eql(u8, candidate.provider.id, pin.provider_id) and
-                        std.mem.eql(u8, candidate.model, pin.model))
-                    {
-                        pinned = candidate;
-                        break;
-                    }
-                }
-                if (pinned) |match| {
-                    var reordered = std.ArrayList(Selection).empty;
-                    reordered.append(arena, match) catch {
-                        util.respondError(req, .internal_server_error, "api_error", "out of memory");
-                        return .{ .status = 500, .provider = match.provider.id, .model = match.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" };
-                    };
+            // off reads no pin at all: the session keeps no preference.
+            if (config.affinity != .off) {
+                if (self.affinity.get(session_id)) |pin| {
+                    affinity_pin = pin;
+                    var pinned: ?Selection = null;
                     for (resolved.items) |candidate| {
-                        if (candidate.provider == match.provider and std.mem.eql(u8, candidate.model, match.model)) continue;
-                        reordered.append(arena, candidate) catch {
+                        if (std.mem.eql(u8, candidate.provider.id, pin.provider_id) and
+                            std.mem.eql(u8, candidate.model, pin.model))
+                        {
+                            pinned = candidate;
+                            break;
+                        }
+                    }
+                    if (pinned) |match| {
+                        var reordered = std.ArrayList(Selection).empty;
+                        reordered.append(arena, match) catch {
                             util.respondError(req, .internal_server_error, "api_error", "out of memory");
                             return .{ .status = 500, .provider = match.provider.id, .model = match.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" };
                         };
+                        for (resolved.items) |candidate| {
+                            if (candidate.provider == match.provider and std.mem.eql(u8, candidate.model, match.model)) continue;
+                            reordered.append(arena, candidate) catch {
+                                util.respondError(req, .internal_server_error, "api_error", "out of memory");
+                                return .{ .status = 500, .provider = match.provider.id, .model = match.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" };
+                            };
+                        }
+                        resolved = reordered;
+                    } else if (config.affinity == .strict) {
+                        util.respondError(req, .service_unavailable, "affinity_error", "affinity provider is unavailable");
+                        return .{
+                            .status = 503,
+                            .provider = pin.provider_id,
+                            .model = pin.model,
+                            .stream = is_stream,
+                            .bytes_in = body.len,
+                            .error_message = "affinity provider is unavailable",
+                        };
                     }
-                    resolved = reordered;
-                } else if (config.affinity == .strict) {
-                    util.respondError(req, .service_unavailable, "affinity_error", "affinity provider is unavailable");
-                    return .{
-                        .status = 503,
-                        .provider = pin.provider_id,
-                        .model = pin.model,
-                        .stream = is_stream,
-                        .bytes_in = body.len,
-                        .error_message = "affinity provider is unavailable",
-                    };
                 }
             }
         }
@@ -192,50 +381,74 @@ pub const Gateway = struct {
         const primary = candidates.items[0];
 
         const client_protocol = protocolForPath(path);
-        const max_attempts = @max(1, config.max_attempts);
         const selected_group = requestedGroup(config, requested_model);
-        const patience_attempts = if (selected_group) |group| @min(group.patience, 60) else 0;
         const first_token = if (selected_group) |group| group.first_token else 0;
-        const total_attempts = @min(max_attempts + patience_attempts, 120);
+        // Magpie's patience fallback: a group's Waits (its patience, else
+        // 60s), or one provider's own patience, else 60s. A member's own
+        // patience wins over it (waitsOf).
+        const fallback_ms: i64 = if (selected_group) |group|
+            if (group.patience == 0) retry_mod.single_patience_ms else retry_mod.patienceMs(@intCast(group.patience), retry_mod.single_patience_ms)
+        else
+            retry_mod.patienceMs(primary.provider.patience, retry_mod.single_patience_ms);
+        var patience_ms: i64 = 0;
+        for (candidates.items) |candidate| {
+            patience_ms = @max(patience_ms, retry_mod.patienceMs(candidate.provider.patience, fallback_ms));
+        }
+
         var last_status: u16 = 502;
         var last_message: []const u8 = "upstream failed";
         var last_selection = primary;
-        var previous: ?Selection = null;
         var retry_after_ms: i64 = 0;
-        var attempt: u32 = 0;
+        var last_failure: ?Failure = null;
+        var attempt_number: u32 = 0;
 
-        while (attempt < total_attempts) : (attempt += 1) {
-            const candidate = candidates.items[attempt % candidates.items.len];
+        const started_ms = clockNow(self.io);
+        var downstream = Downstream{ .req = req };
+        var queue = candidates;
+        var index: usize = 0;
+        var again: u32 = 0;
+        var wait_from_ms: i64 = 0;
+        var rounds: u32 = 0;
+        var busy_list = std.ArrayList(retry_mod.Busy).empty;
+        var busy_selections = std.ArrayList(Selection).empty;
+        var replan_scratch = std.ArrayList(usize).empty;
+
+        while (index < queue.items.len) {
+            const candidate = queue.items[index];
             last_selection = candidate;
-
-            // Switching to another provider is immediate, as a fallback
-            // should be; only a retry of the same candidate waits (Magpie's
-            // 429 backoff, or the vendor's Retry-After).
-            if (attempt > 0 and previous != null and
-                previous.?.provider == candidate.provider and
-                std.mem.eql(u8, previous.?.model, candidate.model))
-            {
-                const delay = retryDelayMs(attempt, retry_after_ms);
-                std.Io.sleep(self.io, .fromMilliseconds(delay), .awake) catch {};
-            }
 
             const client = client_protocol orelse protocolForKind(candidate.provider.kind);
             const upstream_protocol = upstreamProtocol(candidate.provider, client) orelse {
                 last_status = 501;
                 last_message = "provider has no supported endpoint";
                 self.health.recordFailure(candidate.provider.id, 0);
+                index += 1;
                 continue;
             };
+            // count_tokens is forwarded only as itself: translating it into
+            // a completion would bill a model for counting tokens. A
+            // provider without an Anthropic endpoint gets a 501 (M3 may
+            // port Magpie's cross-protocol count).
+            if (std.mem.eql(u8, path, "/v1/messages/count_tokens") and upstream_protocol != .anthropic) {
+                last_status = 501;
+                last_message = "count_tokens is forwarded only to a provider's Anthropic endpoint; cross-protocol counting is not implemented yet";
+                index += 1;
+                continue;
+            }
             const key = selectKey(
                 self,
                 candidate.provider,
                 upstream_protocol,
-                attempt,
+                attempt_number,
                 rotation,
                 if (affinity_pin) |pin| pin.key_hash else 0,
             );
+            attempt_number += 1;
+            // Magpie's emptyFails: a group member's reply that said nothing
+            // at all goes to the next member while one is left.
+            const empty_fails = selected_group != null and index + 1 < queue.items.len;
             const result: Attempt = if (client == upstream_protocol)
-                attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, first_token, arena)
+                attemptSame(self, req, parsed_value, requested_model, candidate, upstream_protocol, path, body, is_stream, headers, key, first_token, empty_fails, &downstream, arena)
             else
                 attemptTranslated(self, req, parsed_value, candidate, client, upstream_protocol, is_stream, body.len, headers, key, arena);
 
@@ -257,21 +470,100 @@ pub const Gateway = struct {
                         (selected_group != null and selected_group.?.sink));
                     if (sink) {
                         self.health.sink(candidate.provider.id, 60);
-                    } else {
+                    } else if (info.rest) {
                         self.health.recordFailure(candidate.provider.id, info.retry_after_ms);
                     }
-                    self.key_health.recordFailure(candidate.provider.id, key, info.retry_after_ms);
+                    if (info.rest) {
+                        self.key_health.recordFailure(candidate.provider.id, key, info.retry_after_ms);
+                    }
                     last_status = info.status;
                     last_message = info.message;
                     retry_after_ms = info.retry_after_ms;
+                    last_failure = .{ .info = info, .selection = candidate, .upstream = upstream_protocol };
+
+                    // Magpie reads a failed try's words for whether it may
+                    // pass: the status error's body, or the held stream's own.
+                    const guard_body: []const u8 = if (info.stream_error)
+                        info.held
+                    else if (info.body.len > 0)
+                        info.body
+                    else
+                        info.message;
+                    const busy_now = retry_mod.busy(info.status, guard_body);
+                    const waits = retry_mod.patienceMs(candidate.provider.patience, fallback_ms);
+                    const last = index + 1 == queue.items.len;
+
+                    if (!last) {
+                        if (waits > 0 and busy_now) {
+                            noteBusy(&busy_list, &busy_selections, arena, candidate, info, clockNow(self.io));
+                        }
+                        index += 1;
+                        continue;
+                    }
+
+                    const same = if (wait_from_ms == 0)
+                        retry_mod.passing(info.status, info.retry_after_ms, guard_body, again) != null
+                    else
+                        false;
+                    if (patience_ms > 0 and busy_now and
+                        (busy_list.items.len > 0 or (waits > 0 and !same)))
+                    {
+                        const wait_from = if (wait_from_ms == 0) clockNow(self.io) else wait_from_ms;
+                        if (wait_from_ms == 0) wait_from_ms = wait_from;
+                        if (waits > 0) {
+                            noteBusy(&busy_list, &busy_selections, arena, candidate, info, clockNow(self.io));
+                        }
+                        if (replan_scratch.items.len < busy_list.items.len) {
+                            replan_scratch.resize(arena, busy_list.items.len) catch {};
+                        }
+                        if (retry_mod.replan(busy_list.items, rounds, wait_from_ms, clockNow(self.io), fallback_ms, replan_scratch.items)) |plan| {
+                            rounds += 1;
+                            // Magpie keeps a streaming agent alive through
+                            // a patience pause (pauseAlive), not a passing
+                            // one (pauseUntilReaddressed).
+                            if (!pauseFor(self, &downstream, is_stream, started_ms, plan.wait_ms)) break;
+                            // The members chosen are appended after this
+                            // one, as Magpie asks them in turn.
+                            for (plan.members) |member_index| {
+                                queue.append(arena, busy_selections.items[member_index]) catch {};
+                            }
+                            busy_list.clearRetainingCapacity();
+                            busy_selections.clearRetainingCapacity();
+                            index += 1;
+                            continue;
+                        }
+                    }
+
+                    if (wait_from_ms == 0) {
+                        if (retry_mod.passing(info.status, info.retry_after_ms, guard_body, again)) |wait_ms| {
+                            again += 1;
+                            // the same one again, where it stands
+                            if (!pauseFor(self, &downstream, false, started_ms, wait_ms)) break;
+                            continue;
+                        }
+                    }
+                    break;
                 },
             }
-            previous = candidate;
         }
 
-        respondClientError(req, client_protocol orelse .anthropic, last_status, last_message, arena);
+        const final_protocol = client_protocol orelse .anthropic;
+        const names_member = !std.mem.endsWith(u8, path, "/count_tokens");
+        const status = respondFinalFailure(
+            self,
+            req,
+            &downstream,
+            final_protocol,
+            names_member,
+            last_failure,
+            last_status,
+            last_message,
+            retry_after_ms,
+            last_selection,
+            arena,
+        );
         return .{
-            .status = last_status,
+            .status = status,
             .provider = last_selection.provider.id,
             .model = last_selection.model,
             .stream = is_stream,
@@ -309,19 +601,39 @@ pub const Gateway = struct {
         return healthy;
     }
 
+    /// A 200 reply that may still be taken back: its events are held until
+    /// one says content (the agent's stream is committed then), or the
+    /// vendor's error/a stream that ended empty fails the try (nothing has
+    /// reached the agent, so the next member may still answer).
     fn streamUpstream(
         self: *Gateway,
-        req: *std.http.Server.Request,
+        downstream: *Downstream,
         response: *std.http.Client.Response,
-        status: std.http.Status,
+        status_code: u16,
         content_type: []const u8,
         selection: Selection,
         is_stream: bool,
         bytes_in: usize,
         first_token: u32,
+        named_model: []const u8,
+        naming_paths: []const []const u8,
+        tidy_phases: bool,
+        empty_fails: bool,
         arena: std.mem.Allocator,
     ) Attempt {
-        const status_code: u16 = @intCast(@backingInt(status));
+        // A reply that is no stream to a request that asked for one fails
+        // as Magpie's didNotStream: the agent would wait for events that
+        // never come.
+        if (is_stream and !std.mem.startsWith(u8, content_type, "text/event-stream")) {
+            const body = readUpstreamBody(self, response, arena) catch "";
+            const message = std.fmt.allocPrint(arena, "{s} {s}", .{ providerName(selection.provider), retry_mod.did_not_stream }) catch retry_mod.did_not_stream;
+            return .{ .retry = .{
+                .status = 502,
+                .message = message,
+                .body = body,
+                .content_type = content_type,
+            } };
+        }
 
         var transfer_buffer: [16 * 1024]u8 = undefined;
         const reader = response.reader(&transfer_buffer);
@@ -347,55 +659,314 @@ pub const Gateway = struct {
             if (guard) |g| _ = g.finish();
         }
 
-        var header_storage: [5]std.http.Header = undefined;
-        header_storage[0] = .{ .name = "content-type", .value = content_type };
-        header_storage[1] = .{ .name = "cache-control", .value = "no-cache" };
-        header_storage[2] = .{ .name = "x-cab-provider", .value = selection.provider.id };
-        header_storage[3] = .{ .name = "x-cab-model", .value = selection.model };
-        header_storage[4] = .{ .name = "access-control-allow-origin", .value = "*" };
-
-        var body_buffer: [16 * 1024]u8 = undefined;
-        var body_writer = req.respondStreaming(&body_buffer, .{
-            .respond_options = .{
-                .status = status,
-                .extra_headers = &header_storage,
-            },
-        }) catch |err| {
-            std.log.debug("downstream streaming head failed: {t}", .{err});
-            return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in } };
-        };
-
+        var held = std.ArrayList(u8).empty;
+        var scanned: usize = 0;
+        var thinking = false;
         var chunk: [16 * 1024]u8 = undefined;
         var usage_parser: usage_mod.StreamParser = .{};
-
-        if (first_n > 0) {
-            usage_parser.feed(arena, first_chunk[0..first_n]);
-            body_writer.writer.writeAll(first_chunk[0..first_n]) catch {
-                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
-            };
-            body_writer.flush() catch {
-                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
-            };
-        }
+        var first_pending: []const u8 = if (first_n > 0) first_chunk[0..first_n] else "";
 
         while (true) {
-            const n = reader.readSliceShort(&chunk) catch |err| {
-                std.log.debug("upstream stream read ended: {t}", .{err});
-                break;
-            };
-            if (n == 0) break;
-
-            usage_parser.feed(arena, chunk[0..n]);
-            body_writer.writer.writeAll(chunk[0..n]) catch {
-                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
-            };
-            body_writer.flush() catch {
-                return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
-            };
+            var data: []const u8 = undefined;
+            if (first_pending.len > 0) {
+                data = first_pending;
+                first_pending = "";
+            } else {
+                const n = reader.readSliceShort(&chunk) catch |err| {
+                    std.log.debug("upstream stream failed while holding: {t}", .{err});
+                    return .{ .retry = .{
+                        .status = 502,
+                        .message = "upstream stream failed",
+                        .stream_error = true,
+                        .held = held.items,
+                    } };
+                };
+                if (n == 0) break;
+                data = chunk[0..n];
+            }
+            usage_parser.feed(arena, data);
+            held.appendSlice(arena, data) catch {};
+            var spoken = false;
+            while (phase_mod.eventEnd(held.items[scanned..])) |end| {
+                const event = error_shape.streamEvent(arena, held.items[scanned .. scanned + end]);
+                scanned += end;
+                switch (event.kind) {
+                    .failure => return .{ .retry = .{
+                        .status = event.status,
+                        .message = event.message,
+                        .stream_error = true,
+                        .held = held.items,
+                        .rest = retry_mod.busyStatus(event.status),
+                    } },
+                    .empty_end => {
+                        // Magpie fails one only for a group member with
+                        // more after it; the last one's empty reply goes
+                        // through as it came.
+                        if (empty_fails and !thinking) {
+                            return .{ .retry = .{
+                                .status = 502,
+                                .message = retry_mod.empty_ended,
+                                .stream_error = true,
+                                .held = held.items,
+                            } };
+                        }
+                    },
+                    .thinking => thinking = true,
+                    .content, .refused => {
+                        // Magpie hands a refusal after reasoning over to
+                        // the next member (refusalHandover), unported: a
+                        // refusal is relayed as the reply it is.
+                        spoken = true;
+                        break;
+                    },
+                    .lead, .buffering => {},
+                }
+            }
+            if (spoken) {
+                return relayHeld(self, downstream, reader, held.items, status_code, content_type, selection, is_stream, named_model, naming_paths, tidy_phases, &usage_parser, bytes_in, arena);
+            }
         }
 
-        body_writer.end() catch {};
-        return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .usage = usage_parser.finish(arena) } };
+        if (empty_fails and !thinking) {
+            return .{ .retry = .{
+                .status = 502,
+                .message = retry_mod.empty_ended,
+                .stream_error = true,
+                .held = held.items,
+            } };
+        }
+        return relayHeld(self, downstream, reader, held.items, status_code, content_type, selection, is_stream, named_model, naming_paths, tidy_phases, &usage_parser, bytes_in, arena);
+    }
+};
+
+fn providerName(provider: *const Provider) []const u8 {
+    return if (provider.name.len > 0) provider.name else provider.id;
+}
+
+fn streamDone(status_code: u16, selection: Selection, is_stream: bool, bytes_in: usize, usage: usage_mod.Usage) Attempt {
+    return .{ .done = .{
+        .status = status_code,
+        .provider = selection.provider.id,
+        .model = selection.model,
+        .stream = is_stream,
+        .bytes_in = bytes_in,
+        .usage = usage,
+    } };
+}
+
+/// The reply's content has begun: commit the agent's stream (unless a
+/// keepalive already did), send the held bytes through the phase tidy and
+/// member naming, then relay the rest until the upstream ends.
+fn relayHeld(
+    self: *Gateway,
+    downstream: *Downstream,
+    reader: *std.Io.Reader,
+    held: []const u8,
+    status_code: u16,
+    content_type: []const u8,
+    selection: Selection,
+    is_stream: bool,
+    named_model: []const u8,
+    naming_paths: []const []const u8,
+    tidy_phases: bool,
+    usage_parser: *usage_mod.StreamParser,
+    bytes_in: usize,
+    arena: std.mem.Allocator,
+) Attempt {
+    _ = self;
+    const member_id = std.fmt.allocPrint(arena, "{s}/{s}", .{ selection.provider.id, selection.model }) catch selection.model;
+    var header_storage: [7]std.http.Header = undefined;
+    header_storage[0] = .{ .name = "content-type", .value = content_type };
+    header_storage[1] = .{ .name = "cache-control", .value = "no-cache" };
+    header_storage[2] = .{ .name = "x-cab-provider", .value = selection.provider.id };
+    header_storage[3] = .{ .name = "x-cab-model", .value = selection.model };
+    header_storage[4] = .{ .name = "access-control-allow-origin", .value = "*" };
+    header_storage[5] = .{ .name = "x-magpie-provider", .value = selection.provider.id };
+    header_storage[6] = .{ .name = "x-magpie-model", .value = member_id };
+    if (!downstream.begin(status_code, &header_storage)) {
+        return streamDone(status_code, selection, is_stream, bytes_in, usage_parser.finish(arena));
+    }
+    const body_writer: *std.http.BodyWriter = if (downstream.writer) |*w| w else {
+        return streamDone(status_code, selection, is_stream, bytes_in, usage_parser.finish(arena));
+    };
+
+    // A stream's events name the model the agent asked for (Magpie's
+    // member naming); a request that went out under the name it asked for
+    // is relayed as it came.
+    var name_buffer: [1024]u8 = undefined;
+    var namer = member_mod.LineWriter.init(arena, &body_writer.writer, named_model, naming_paths, &name_buffer);
+    defer namer.deinit();
+    const out: *std.Io.Writer = if (named_model.len > 0) &namer.writer else &body_writer.writer;
+
+    // A relayed Responses reply says each message's phase, and its text
+    // parts carry their annotations list (Magpie's phaseTidy); the tidy
+    // runs before the member naming, so a re-marshaled event is named like
+    // the rest.
+    var phase_tidy = phase_mod.Tidy.init(arena, true);
+    const relay = RelayWriter{ .tidy = if (tidy_phases) &phase_tidy else null, .out = out };
+
+    if (!relayChunk(relay, body_writer, held)) {
+        return streamDone(status_code, selection, is_stream, bytes_in, usage_parser.finish(arena));
+    }
+
+    var chunk: [16 * 1024]u8 = undefined;
+    while (true) {
+        const n = reader.readSliceShort(&chunk) catch |err| {
+            std.log.debug("upstream stream read ended: {t}", .{err});
+            break;
+        };
+        if (n == 0) break;
+        usage_parser.feed(arena, chunk[0..n]);
+        if (!relayChunk(relay, body_writer, chunk[0..n])) {
+            return streamDone(status_code, selection, is_stream, bytes_in, usage_parser.finish(arena));
+        }
+    }
+
+    if (tidy_phases) {
+        const rest = phase_tidy.flush() catch "";
+        if (rest.len > 0) out.writeAll(rest) catch {};
+        out.flush() catch {};
+    }
+    if (named_model.len > 0) namer.finish() catch {};
+    downstream.end();
+    return streamDone(status_code, selection, is_stream, bytes_in, usage_parser.finish(arena));
+}
+
+fn relayChunk(relay: RelayWriter, body_writer: *std.http.BodyWriter, bytes: []const u8) bool {
+    relay.write(bytes) catch return false;
+    relay.out.flush() catch return false;
+    body_writer.flush() catch return false;
+    return true;
+}
+
+/// The last failure's answer. A stream whose 200 went out (a keepalive
+/// through a pause) has only its error event left to send; otherwise the
+/// vendor's own body is kept for a client it speaks to, and an error in
+/// the client's shape is written. Returns the status written.
+fn respondFinalFailure(
+    self: *Gateway,
+    req: *std.http.Server.Request,
+    downstream: *Downstream,
+    client_protocol: ir.Protocol,
+    names_member: bool,
+    last_failure: ?Failure,
+    last_status: u16,
+    last_message: []const u8,
+    retry_after_ms: i64,
+    last_selection: Selection,
+    arena: std.mem.Allocator,
+) u16 {
+    _ = self;
+    var status: u16 = last_status;
+    var message: []const u8 = last_message;
+
+    // The provider's name and what the agent is told, as Magpie's
+    // writeVendorErrorFrom words it before either answer is written.
+    var told: []const u8 = message;
+    if (last_failure) |failure| {
+        const info = failure.info;
+        status = info.status;
+        message = info.message;
+        const name = providerName(failure.selection.provider);
+        if (info.body.len > 0 and !info.stream_error) {
+            const fallback = error_shape.statusLineFor(arena, info.status);
+            const said = error_shape.providerError(arena, name, fallback, info.body) catch info.message;
+            told = error_shape.upstreamTold(arena, name, info.status, info.head, info.body, said) catch said;
+        } else if (!info.stream_error) {
+            told = error_shape.providerError(arena, name, info.message, "") catch info.message;
+        }
+    }
+
+    if (downstream.started) {
+        // The stream's 200 is out: the failure is told in it. Magpie
+        // relays what the try held (a stream error's own bytes) or writes
+        // an error event of the client's protocol.
+        var held: []const u8 = "";
+        if (last_failure) |failure| held = failure.info.held;
+        if (held.len == 0) held = synthesizeStreamError(arena, client_protocol, status, told);
+        _ = downstream.write(held);
+        downstream.flush();
+        downstream.end();
+        return status;
+    }
+
+    var extra: [3]std.http.Header = undefined;
+    var extra_count: usize = 0;
+    if (names_member) {
+        const member_id = std.fmt.allocPrint(arena, "{s}/{s}", .{ last_selection.provider.id, last_selection.model }) catch "";
+        if (member_id.len > 0) {
+            extra[extra_count] = .{ .name = "x-magpie-provider", .value = last_selection.provider.id };
+            extra_count += 1;
+            extra[extra_count] = .{ .name = "x-magpie-model", .value = member_id };
+            extra_count += 1;
+        }
+    }
+    if (retry_after_ms > 0) {
+        // Magpie tells the caller when the upstream said to ask again,
+        // rounded up to whole seconds.
+        const seconds = @divTrunc(retry_after_ms + 999, 1000);
+        const value = std.fmt.allocPrint(arena, "{d}", .{seconds}) catch "";
+        if (value.len > 0) {
+            extra[extra_count] = .{ .name = "retry-after", .value = value };
+            extra_count += 1;
+        }
+    }
+
+    if (last_failure) |failure| {
+        const info = failure.info;
+        if (!info.stream_error) {
+            // The vendor's error body kept as it came but for its
+            // message, when the upstream speaks the client's own API
+            // (Magpie's writeKeptError).
+            if (error_shape.keptError(arena, client_protocol, failure.upstream, info.body, info.content_type, info.status, told)) |kept| {
+                var storage: [8]std.http.Header = undefined;
+                var count: usize = 0;
+                storage[count] = .{ .name = "content-type", .value = kept.content_type };
+                count += 1;
+                @memcpy(storage[count..][0..extra_count], extra[0..extra_count]);
+                count += extra_count;
+                var cors_storage: [4]std.http.Header = undefined;
+                const cors = util.corsHeaders(&cors_storage);
+                @memcpy(storage[count..][0..cors.len], cors);
+                count += cors.len;
+                req.respond(kept.body, .{
+                    .status = util.statusFromCode(kept.status),
+                    .extra_headers = storage[0..count],
+                }) catch |err| {
+                    std.log.debug("downstream write failed: {t}", .{err});
+                };
+                return kept.status;
+            }
+        }
+        // The vendor's body isn't in the client's shape: an error in it,
+        // naming the vendor's code and param where it has them.
+        const typ = error_shape.errorTypeFor(info.status);
+        const fields = error_shape.vendorFields(arena, info.body);
+        const body = error_shape.errorBodyAs(arena, client_protocol, info.status, typ, told, fields.code, fields.param) catch {
+            util.respondError(req, util.statusFromCode(info.status), typ, told);
+            return info.status;
+        };
+        util.respondJsonExtra(req, util.statusFromCode(info.status), body, extra[0..extra_count]) catch {};
+        return info.status;
+    }
+
+    util.respondError(req, util.statusFromCode(status), error_shape.errorTypeFor(status), message);
+    return status;
+}
+
+/// Relayed upstream bytes through a phase tidy (when the reply is a
+/// Responses one) and on to the client writer.
+const RelayWriter = struct {
+    tidy: ?*phase_mod.Tidy,
+    out: *std.Io.Writer,
+
+    fn write(self: RelayWriter, bytes: []const u8) !void {
+        if (self.tidy) |tidy| {
+            const tidied = try tidy.write(bytes);
+            if (tidied.len > 0) try self.out.writeAll(tidied);
+            return;
+        }
+        try self.out.writeAll(bytes);
     }
 };
 
@@ -511,6 +1082,8 @@ fn attemptSame(
     headers: util.HeaderSnapshot,
     key: []const u8,
     first_token: u32,
+    empty_fails: bool,
+    downstream: *Downstream,
     arena: std.mem.Allocator,
 ) Attempt {
     var upstream_body = body;
@@ -520,6 +1093,24 @@ fn attemptSame(
             return .{ .done = .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = "out of memory" } };
         };
     }
+    // Magpie's `thinkingOffUnlessAsked`: a third-party Anthropic endpoint may
+    // think by default, so a request that doesn't mention thinking says off;
+    // Anthropic's own Claude models are left as the agent sent them. A
+    // count_tokens request is counted as written.
+    if (upstream_protocol == .anthropic and
+        !std.mem.endsWith(u8, path, "/count_tokens") and
+        !isClaudeModel(selection.model))
+    {
+        upstream_body = thinkingOffUnlessAsked(arena, root, upstream_body) catch upstream_body;
+    }
+    // A count_tokens reply names no member: the oracle's countOn sets no
+    // X-Magpie-* headers.
+    const names_member = !std.mem.endsWith(u8, path, "/count_tokens");
+    const named_model = if (names_member) member_mod.target(requested_model, selection.model) else "";
+    const member_id = if (names_member)
+        std.fmt.allocPrint(arena, "{s}/{s}", .{ selection.provider.id, selection.model }) catch selection.model
+    else
+        "";
 
     const upstream_url = joinUrl(arena, baseFor(selection.provider, upstream_protocol), path) catch {
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
@@ -558,23 +1149,37 @@ fn attemptSame(
     const retry_after = retryAfterMs(&response);
 
     if (status_code >= 400) {
-        const error_body = readUpstreamBody(gateway, &response, arena) catch "{}";
+        // Head pointers are invalidated when the body stream is initialized,
+        // so the head bytes and content type are copied first.
+        const head_bytes = arena.dupe(u8, response.head.bytes) catch "";
+        const error_content_type = arena.dupe(u8, response.head.content_type orelse "application/json") catch "application/json";
+        const error_body = readUpstreamBody(gateway, &response, arena) catch "";
         const error_root = std.json.parseFromSliceLeaky(std.json.Value, arena, error_body, .{
             .parse_numbers = false,
         }) catch std.json.Value{ .object = .empty };
         const message = upstreamErrorMessage(error_root);
-        if (retryableStatus(status_code)) {
-            return .{ .retry = .{ .status = status_code, .message = message, .retry_after_ms = retry_after } };
-        }
-        respondClientError(req, protocolForPath(path) orelse upstream_protocol, status_code, message, arena);
-        return .{ .done = .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = body.len, .error_message = message } };
+        // A status error is held, not answered: the loop decides whether
+        // another member answers, and the final answer keeps the vendor's
+        // body (Magpie's writeKeptError) when this one is the last.
+        return .{ .retry = .{
+            .status = status_code,
+            .message = message,
+            .retry_after_ms = retry_after,
+            .body = error_body,
+            .content_type = error_content_type,
+            .head = head_bytes,
+            .rest = retryableStatus(status_code),
+        } };
     }
 
-    const content_type = response.head.content_type orelse
+    // Head pointers are invalidated when the body stream is initialized,
+    // so the content type is copied before anything reads the body.
+    const raw_content_type = response.head.content_type orelse
         if (is_stream) "text/event-stream" else "application/json";
+    const content_type = arena.dupe(u8, raw_content_type) catch raw_content_type;
 
     if (is_stream or std.mem.startsWith(u8, content_type, "text/event-stream")) {
-        return gateway.streamUpstream(req, &response, util.statusFromCode(status_code), content_type, selection, is_stream, body.len, first_token, arena);
+        return gateway.streamUpstream(downstream, &response, status_code, content_type, selection, is_stream, body.len, first_token, named_model, member_mod.pathsFor(upstream_protocol), upstream_protocol == .responses, empty_fails, arena);
     }
 
     const upstream_response_body = readUpstreamBody(gateway, &response, arena) catch |err| {
@@ -582,16 +1187,32 @@ fn attemptSame(
         return .{ .retry = .{ .status = 502, .message = "failed to read upstream response" } };
     };
     const used = usage_mod.fromJson(arena, upstream_response_body);
+    var response_body: []const u8 = if (named_model.len > 0)
+        member_mod.nameJson(arena, upstream_response_body, named_model, member_mod.pathsFor(upstream_protocol)) catch upstream_response_body
+    else
+        upstream_response_body;
+    // A relayed Responses reply says each assistant message's phase and
+    // carries each text part's annotations list (Magpie's phaseTidy, the
+    // whole-reply half; streams go through it in streamUpstream).
+    if (upstream_protocol == .responses) {
+        if (phase_mod.phaseWhole(arena, response_body) catch null) |phased| response_body = phased;
+    }
 
-    var header_storage: [4]std.http.Header = undefined;
+    var header_storage: [6]std.http.Header = undefined;
     header_storage[0] = .{ .name = "content-type", .value = content_type };
     header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
     header_storage[2] = .{ .name = "x-cab-model", .value = selection.model };
     header_storage[3] = .{ .name = "access-control-allow-origin", .value = "*" };
+    var header_count: usize = 4;
+    if (member_id.len > 0) {
+        header_storage[4] = .{ .name = "x-magpie-provider", .value = selection.provider.id };
+        header_storage[5] = .{ .name = "x-magpie-model", .value = member_id };
+        header_count = 6;
+    }
 
-    req.respond(upstream_response_body, .{
+    req.respond(response_body, .{
         .status = util.statusFromCode(status_code),
-        .extra_headers = &header_storage,
+        .extra_headers = header_storage[0..header_count],
     }) catch |err| {
         std.log.debug("downstream write failed: {t}", .{err});
     };
@@ -655,6 +1276,25 @@ fn endpointFor(provider: *const Provider, protocol: ir.Protocol) []const u8 {
 fn baseFor(provider: *const Provider, protocol: ir.Protocol) []const u8 {
     const endpoint = endpointFor(provider, protocol);
     return if (endpoint.len > 0) endpoint else provider.base_url;
+}
+
+/// The host an upstream URL names, without scheme, userinfo or port.
+fn hostOfUrl(url: []const u8) []const u8 {
+    var rest = url;
+    if (std.mem.find(u8, rest, "://")) |i| rest = rest[i + 3 ..];
+    if (std.mem.findAny(u8, rest, "/?#")) |i| rest = rest[0..i];
+    if (std.mem.lastIndexOfScalar(u8, rest, '@')) |i| rest = rest[i + 1 ..];
+    if (rest.len > 0 and rest[0] == '[') {
+        const close = std.mem.findScalar(u8, rest, ']') orelse return rest;
+        return rest[0 .. close + 1];
+    }
+    if (std.mem.lastIndexOfScalar(u8, rest, ':')) |i| rest = rest[0..i];
+    return rest;
+}
+
+/// Anthropic's own API takes x-api-key alone, never both headers.
+fn nativeAnthropic(provider: *const Provider) bool {
+    return std.ascii.endsWithIgnoreCase(hostOfUrl(baseFor(provider, .anthropic)), "anthropic.com");
 }
 
 fn keySuitable(key: config_mod.Key, protocol: ir.Protocol) bool {
@@ -762,10 +1402,37 @@ fn respondClientError(
     status_code: u16,
     message: []const u8,
     arena: std.mem.Allocator,
+    member_selection: ?Selection,
+    retry_after_ms: i64,
 ) void {
     const status = util.statusFromCode(status_code);
+    var extra: [3]std.http.Header = undefined;
+    var extra_count: usize = 0;
+    if (member_selection) |selection| {
+        const member_id = std.fmt.allocPrint(arena, "{s}/{s}", .{ selection.provider.id, selection.model }) catch "";
+        if (member_id.len > 0) {
+            extra[extra_count] = .{ .name = "x-magpie-provider", .value = selection.provider.id };
+            extra_count += 1;
+            extra[extra_count] = .{ .name = "x-magpie-model", .value = member_id };
+            extra_count += 1;
+        }
+    }
+    if (retry_after_ms > 0) {
+        // Magpie tells the caller when the upstream said to ask again.
+        const seconds = @divTrunc(retry_after_ms, 1000);
+        const value = std.fmt.allocPrint(arena, "{d}", .{if (seconds > 0) seconds else 1}) catch "";
+        if (value.len > 0) {
+            extra[extra_count] = .{ .name = "retry-after", .value = value };
+            extra_count += 1;
+        }
+    }
+
     if (protocol == .anthropic) {
-        util.respondError(req, status, "api_error", message);
+        const body = util.errorBody(arena, "api_error", message) catch {
+            util.respondError(req, status, "api_error", message);
+            return;
+        };
+        util.respondJsonExtra(req, status, body, extra[0..extra_count]) catch {};
         return;
     }
 
@@ -778,7 +1445,49 @@ fn respondClientError(
         util.respondError(req, status, "api_error", message);
         return;
     };
-    util.respondJson(req, status, body) catch {};
+    util.respondJsonExtra(req, status, body, extra[0..extra_count]) catch {};
+}
+
+/// The model the agent named in its request body.
+fn requestedModelOf(root: std.json.Value) []const u8 {
+    const object = ir.asObject(root) orelse return "";
+    return ir.getString(object, "model");
+}
+
+/// Magpie's `anthropicModel = (?i)(?:^|[/.:-])claude-`: one of Anthropic's
+/// own models, which think only when asked, so its request goes as sent.
+fn isClaudeModel(model: []const u8) bool {
+    const needle = "claude-";
+    if (model.len < needle.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= model.len) : (i += 1) {
+        if (i > 0) {
+            const before = model[i - 1];
+            if (before != '/' and before != '.' and before != ':' and before != '-') continue;
+        }
+        if (std.ascii.eqlIgnoreCase(model[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Magpie's `thinkingOffUnlessAsked`: a vendor's Anthropic endpoint may
+/// think by default, so a request that doesn't mention thinking says off.
+/// The rest of the body stays byte for byte as the agent sent it.
+fn thinkingOffUnlessAsked(
+    arena: std.mem.Allocator,
+    root: std.json.Value,
+    body: []const u8,
+) ![]const u8 {
+    const object = ir.asObject(root) orelse return body;
+    if (object.get("thinking") != null) return body;
+    const trimmed = std.mem.trimEnd(u8, body, " \t\r\n");
+    if (trimmed.len < 2 or trimmed[trimmed.len - 1] != '}') return body;
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(arena);
+    try out.appendSlice(arena, trimmed[0 .. trimmed.len - 1]);
+    if (std.mem.trim(u8, out.items, " \t\r\n").len > 1) try out.append(arena, ',');
+    try out.appendSlice(arena, "\"thinking\":{\"type\":\"disabled\"}}");
+    return out.items;
 }
 
 fn translate(
@@ -810,6 +1519,8 @@ fn translate(
         },
     };
     request.stream = is_stream;
+    const named_model = member_mod.target(requestedModelOf(root), selection.model);
+    const member_id = std.fmt.allocPrint(arena, "{s}/{s}", .{ selection.provider.id, selection.model }) catch selection.model;
 
     const upstream_value = switch (upstream_protocol) {
         .anthropic => anthropic_mod.build(arena, request, selection.model) catch {
@@ -876,29 +1587,45 @@ fn translate(
 
     if (status_code >= 400) {
         const retry_after = retryAfterMs(&response);
-        const error_body = readUpstreamBody(gateway, &response, arena) catch "{}";
+        // Head pointers are invalidated when the body stream is initialized,
+        // so the head bytes and content type are copied first.
+        const head_bytes = arena.dupe(u8, response.head.bytes) catch "";
+        const error_content_type = arena.dupe(u8, response.head.content_type orelse "application/json") catch "application/json";
+        const error_body = readUpstreamBody(gateway, &response, arena) catch "";
         const error_root = std.json.parseFromSliceLeaky(std.json.Value, arena, error_body, .{
             .parse_numbers = false,
         }) catch std.json.Value{ .object = .empty };
         const message = upstreamErrorMessage(error_root);
-        if (retryableStatus(status_code)) {
-            retry_out.* = .{ .status = status_code, .message = message, .retry_after_ms = retry_after };
-            return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = message };
-        }
-        respondClientError(req, client_protocol, status_code, message, arena);
+        // Held for the loop: a later member may answer, and the final
+        // answer keeps the vendor's body when the upstream spoke the
+        // client's own API shape.
+        retry_out.* = .{
+            .status = status_code,
+            .message = message,
+            .retry_after_ms = retry_after,
+            .body = error_body,
+            .content_type = error_content_type,
+            .head = head_bytes,
+            .rest = retryableStatus(status_code),
+        };
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = is_stream, .bytes_in = bytes_in, .error_message = message };
     }
 
-    const content_type = response.head.content_type orelse
+    // Head pointers are invalidated when the body stream is initialized,
+    // so the content type is copied before anything reads the body.
+    const raw_content_type = response.head.content_type orelse
         if (is_stream) "text/event-stream" else "application/json";
+    const content_type = arena.dupe(u8, raw_content_type) catch raw_content_type;
 
     if (is_stream) {
-        var stream_headers: [5]std.http.Header = undefined;
+        var stream_headers: [7]std.http.Header = undefined;
         stream_headers[0] = .{ .name = "content-type", .value = "text/event-stream" };
         stream_headers[1] = .{ .name = "cache-control", .value = "no-cache" };
         stream_headers[2] = .{ .name = "x-cab-provider", .value = selection.provider.id };
         stream_headers[3] = .{ .name = "x-cab-model", .value = selection.model };
         stream_headers[4] = .{ .name = "access-control-allow-origin", .value = "*" };
+        stream_headers[5] = .{ .name = "x-magpie-provider", .value = selection.provider.id };
+        stream_headers[6] = .{ .name = "x-magpie-model", .value = member_id };
 
         var body_buffer: [16 * 1024]u8 = undefined;
         var body_writer = req.respondStreaming(&body_buffer, .{
@@ -911,8 +1638,14 @@ fn translate(
             return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
         };
 
+        // The client's protocol names its events' model as the agent asked.
+        var name_buffer: [1024]u8 = undefined;
+        var namer = member_mod.LineWriter.init(arena, &body_writer.writer, named_model, member_mod.pathsFor(client_protocol), &name_buffer);
+        defer namer.deinit();
+        const out: *std.Io.Writer = if (named_model.len > 0) &namer.writer else &body_writer.writer;
+
         if (std.mem.startsWith(u8, content_type, "text/event-stream")) {
-            var translator = translate_mod.Translator.init(arena, client_protocol, upstream_protocol, &body_writer.writer) orelse {
+            var translator = translate_mod.Translator.init(arena, client_protocol, upstream_protocol, out) orelse {
                 body_writer.end() catch {};
                 util.respondError(req, .not_implemented, "not_implemented_error", "unsupported protocol pair");
                 return .{ .status = 501, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in };
@@ -928,11 +1661,14 @@ fn translate(
                     break;
                 };
                 if (n == 0) break;
-                translator.feed(chunk[0..n], &body_writer.writer) catch break;
+                translator.feed(chunk[0..n], out) catch break;
+                out.flush() catch break;
                 body_writer.flush() catch break;
             }
-            translator.finish(&body_writer.writer) catch {};
+            translator.finish(out) catch {};
+            out.flush() catch {};
             const used = translator.usage();
+            if (named_model.len > 0) namer.finish() catch {};
             body_writer.end() catch {};
             return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .usage = used };
         }
@@ -950,10 +1686,12 @@ fn translate(
         };
         const result = resultFrom(upstream_protocol, arena, parsed_body);
         switch (client_protocol) {
-            .anthropic => translate_mod.writeAnthropicResultSse(arena, &body_writer.writer, result, selection.model) catch {},
-            .chat => translate_mod.writeChatResultSse(arena, &body_writer.writer, result, selection.model, 0) catch {},
-            .responses => responses_mod.writeResultSse(arena, &body_writer.writer, result, selection.model) catch {},
+            .anthropic => translate_mod.writeAnthropicResultSse(arena, out, result, selection.model) catch {},
+            .chat => translate_mod.writeChatResultSse(arena, out, result, selection.model, 0) catch {},
+            .responses => responses_mod.writeResultSse(arena, out, result, selection.model) catch {},
         }
+        out.flush() catch {};
+        if (named_model.len > 0) namer.finish() catch {};
         body_writer.end() catch {};
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = true, .bytes_in = bytes_in, .usage = result.usage };
     }
@@ -974,7 +1712,8 @@ fn translate(
         return .{ .status = 502, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .error_message = "invalid upstream response" };
     };
     const result = resultFrom(upstream_protocol, arena, parsed_body);
-    const rendered = renderForClient(arena, client_protocol, result, selection.model) catch {
+    const reply_model = if (named_model.len > 0) named_model else selection.model;
+    const rendered = renderForClient(arena, client_protocol, result, reply_model) catch {
         util.respondError(req, .internal_server_error, "api_error", "failed to render the response");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in };
     };
@@ -982,13 +1721,22 @@ fn translate(
         util.respondError(req, .internal_server_error, "api_error", "out of memory");
         return .{ .status = 500, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in };
     };
+    var response_body: []const u8 = if (named_model.len > 0)
+        member_mod.nameJson(arena, rendered_body, named_model, member_mod.pathsFor(client_protocol)) catch rendered_body
+    else
+        rendered_body;
+    if (client_protocol == .responses) {
+        if (phase_mod.phaseWhole(arena, response_body) catch null) |phased| response_body = phased;
+    }
 
-    var header_storage: [4]std.http.Header = undefined;
+    var header_storage: [6]std.http.Header = undefined;
     header_storage[0] = .{ .name = "content-type", .value = "application/json" };
     header_storage[1] = .{ .name = "x-cab-provider", .value = selection.provider.id };
     header_storage[2] = .{ .name = "x-cab-model", .value = selection.model };
     header_storage[3] = .{ .name = "access-control-allow-origin", .value = "*" };
-    req.respond(rendered_body, .{ .status = status, .extra_headers = &header_storage }) catch |err| {
+    header_storage[4] = .{ .name = "x-magpie-provider", .value = selection.provider.id };
+    header_storage[5] = .{ .name = "x-magpie-model", .value = member_id };
+    req.respond(response_body, .{ .status = status, .extra_headers = &header_storage }) catch |err| {
         std.log.debug("downstream write failed: {t}", .{err});
         return .{ .status = status_code, .provider = selection.provider.id, .model = selection.model, .stream = false, .bytes_in = bytes_in, .usage = result.usage };
     };
@@ -1038,7 +1786,7 @@ fn buildHeaders(
     errdefer headers.deinit(arena);
 
     try headers.append(arena, .{ .name = "content-type", .value = "application/json" });
-    try headers.append(arena, .{ .name = "accept", .value = "text/event-stream, application/json" });
+    try headers.append(arena, .{ .name = "accept", .value = "application/json, text/event-stream" });
 
     if (snapshot.user_agent) |value| {
         try headers.append(arena, .{ .name = "user-agent", .value = value });
@@ -1046,14 +1794,17 @@ fn buildHeaders(
         try headers.append(arena, .{ .name = "user-agent", .value = "cabz/0.1.0" });
     }
 
-    if (snapshot.anthropic_version) |value| {
-        try headers.append(arena, .{ .name = "anthropic-version", .value = value });
-    } else if (provider.kind == .anthropic) {
-        try headers.append(arena, .{ .name = "anthropic-version", .value = "2023-06-01" });
-    }
-
-    if (snapshot.anthropic_beta) |value| {
-        try headers.append(arena, .{ .name = "anthropic-beta", .value = value });
+    // Anthropic headers ride only on Anthropic upstream requests, as
+    // Magpie's forward does.
+    if (protocol == .anthropic) {
+        if (snapshot.anthropic_version) |value| {
+            try headers.append(arena, .{ .name = "anthropic-version", .value = value });
+        } else {
+            try headers.append(arena, .{ .name = "anthropic-version", .value = "2023-06-01" });
+        }
+        if (snapshot.anthropic_beta) |value| {
+            try headers.append(arena, .{ .name = "anthropic-beta", .value = value });
+        }
     }
     if (snapshot.openai_beta) |value| {
         try headers.append(arena, .{ .name = "openai-beta", .value = value });
@@ -1072,6 +1823,16 @@ fn buildHeaders(
             .bearer => {
                 const value = try std.fmt.allocPrint(arena, "Bearer {s}", .{key});
                 try headers.append(arena, .{ .name = "authorization", .value = value });
+            },
+            .both => {
+                // Magpie's default for a third-party Anthropic API: the key
+                // in both headers. Anthropic's own API wants x-api-key
+                // alone; Chat/Responses take Bearer only.
+                const value = try std.fmt.allocPrint(arena, "Bearer {s}", .{key});
+                try headers.append(arena, .{ .name = "authorization", .value = value });
+                if (protocol == .anthropic and !nativeAnthropic(provider)) {
+                    try headers.append(arena, .{ .name = "x-api-key", .value = key });
+                }
             },
             .auto => unreachable,
         }
@@ -1711,4 +2472,14 @@ test "auto/<model> finds every provider that serves it" {
     const single = try resolveRequest(&parsed.value, "auto/a-only", arena);
     try testing.expectEqual(@as(usize, 1), single.items.len);
     try testing.expectEqualStrings("a", single.items[0].provider.id);
+}
+
+test "anthropic host detection" {
+    try testing.expectEqualStrings("api.anthropic.com", hostOfUrl("https://api.anthropic.com"));
+    try testing.expectEqualStrings("127.0.0.1", hostOfUrl("http://127.0.0.1:8080/v1"));
+    try testing.expectEqualStrings("proxy.example", hostOfUrl("https://user:pw@proxy.example:443/x"));
+    const native = Provider{ .endpoints = .{ .anthropic = "https://api.anthropic.com" } };
+    try testing.expect(nativeAnthropic(&native));
+    const third_party = Provider{ .endpoints = .{ .anthropic = "https://relay.example" } };
+    try testing.expect(!nativeAnthropic(&third_party));
 }

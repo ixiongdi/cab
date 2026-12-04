@@ -1,0 +1,33 @@
+{
+  "providers": [
+    {
+      "id": "stub-anthropic",
+      "name": "Stub Anthropic",
+      "key": "sk-sandbox-upstream",
+      "anthropic": "{{STUB_URL}}",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    },
+    {
+      "id": "stub-chat",
+      "name": "Stub Chat",
+      "key": "sk-sandbox-upstream",
+      "chat": "{{STUB_URL}}/v1",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    },
+    {
+      "id": "stub-responses",
+      "name": "Stub Responses",
+      "key": "sk-sandbox-upstream",
+      "responses": "{{STUB_URL}}/v1",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    },
+    {
+      "id": "stub-gemini",
+      "name": "Stub Gemini",
+      "key": "sk-sandbox-upstream",
+      "gemini": "{{STUB_URL}}/v1beta",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    }
+  ],
+  "groups": []
+}

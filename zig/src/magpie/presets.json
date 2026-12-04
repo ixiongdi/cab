@@ -1,0 +1,1774 @@
+[
+  {
+    "added": false,
+    "anthropic": "https://api.anthropic.com",
+    "catalog": "anthropic",
+    "headerHints": [
+      "anthropic-workspace-id"
+    ],
+    "icon": "claude-color",
+    "id": "anthropic",
+    "keysUrl": "https://console.anthropic.com/settings/keys",
+    "kind": "vendor",
+    "name": "Anthropic",
+    "website": "https://console.anthropic.com"
+  },
+  {
+    "added": false,
+    "catalog": "openai",
+    "chat": "https://api.openai.com/v1",
+    "icon": "openai",
+    "id": "openai",
+    "keysUrl": "https://platform.openai.com/api-keys",
+    "kind": "vendor",
+    "name": "OpenAI",
+    "responses": "https://api.openai.com/v1",
+    "website": "https://platform.openai.com"
+  },
+  {
+    "added": false,
+    "catalog": "google",
+    "chat": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "icon": "gemini-color",
+    "id": "google",
+    "keysUrl": "https://aistudio.google.com/apikey",
+    "kind": "vendor",
+    "name": "Google Gemini",
+    "note": "Gemini Developer API",
+    "website": "https://aistudio.google.com"
+  },
+  {
+    "added": false,
+    "headerHints": [
+      "X-Vertex-AI-LLM-Request-Type",
+      "X-Vertex-AI-LLM-Shared-Request-Type"
+    ],
+    "icon": "vertexai-color",
+    "id": "google-vertex",
+    "kind": "vendor",
+    "models": [
+      "gemini-3.8-flash",
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "gemini-4-argon",
+      "gemini-3.1-pro-preview",
+      "gemini-3.1-pro-preview-customtools",
+      "gemini-3.1-flash-lite",
+      "gemini-3-flash-preview",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "deepseek-ai/deepseek-v4.1-flash-maas",
+      "zai-org/glm-5.2-maas",
+      "openai/gpt-oss-120b-maas",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1"
+    ],
+    "name": "Google Vertex AI",
+    "noList": true,
+    "note": "your Google Cloud project, with gcloud's sign-in",
+    "short": "Vertex AI",
+    "vertex": true,
+    "website": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.deepseek.com/anthropic",
+    "catalog": "deepseek",
+    "chat": "https://api.deepseek.com/v1",
+    "icon": "deepseek-color",
+    "id": "deepseek",
+    "keysUrl": "https://platform.deepseek.com/api_keys",
+    "kind": "vendor",
+    "name": "DeepSeek",
+    "responses": "https://api.deepseek.com/v1",
+    "website": "https://platform.deepseek.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.x.ai",
+    "catalog": "xai",
+    "chat": "https://api.x.ai/v1",
+    "icon": "xai",
+    "id": "xai",
+    "keysUrl": "https://console.x.ai",
+    "kind": "vendor",
+    "name": "xAI",
+    "responses": "https://api.x.ai/v1",
+    "website": "https://console.x.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.moonshot.ai/anthropic",
+    "catalog": "moonshotai",
+    "chat": "https://api.moonshot.ai/v1",
+    "icon": "kimi",
+    "id": "moonshot",
+    "keysUrl": "https://platform.kimi.ai/console/api-keys?aff=magpie",
+    "kind": "vendor",
+    "name": "Kimi",
+    "website": "https://platform.kimi.ai?aff=magpie"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.moonshot.cn/anthropic",
+    "catalog": "moonshotai",
+    "chat": "https://api.moonshot.cn/v1",
+    "icon": "kimi",
+    "id": "moonshot-cn",
+    "keysUrl": "https://platform.kimi.com/console/api-keys?aff=magpie",
+    "kind": "vendor",
+    "name": "Kimi (China)",
+    "website": "https://platform.kimi.com?aff=magpie"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.kimi.ai/coding",
+    "catalog": "kimi-code-plan-global",
+    "chat": "https://api.kimi.ai/coding/v1",
+    "icon": "kimi",
+    "id": "kimi-code",
+    "keysUrl": "https://www.kimi.ai/code/console?aff=magpie",
+    "kind": "vendor",
+    "name": "Kimi Code",
+    "note": "Membership",
+    "website": "https://www.kimi.ai/code?aff=magpie"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.kimi.com/coding",
+    "catalog": "kimi-code-plan-cn",
+    "chat": "https://api.kimi.com/coding/v1",
+    "icon": "kimi",
+    "id": "kimi-code-cn",
+    "keysUrl": "https://www.kimi.com/code/console?aff=magpie",
+    "kind": "vendor",
+    "name": "Kimi Code (China)",
+    "note": "Membership",
+    "website": "https://www.kimi.com/code?aff=magpie"
+  },
+  {
+    "added": false,
+    "anthropic": "https://open.bigmodel.cn/api/anthropic",
+    "catalog": "zhipuai",
+    "chat": "https://open.bigmodel.cn/api/paas/v4",
+    "icon": "zhipu-color",
+    "id": "zhipu",
+    "keyPlans": true,
+    "keysUrl": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+    "kind": "vendor",
+    "name": "Zhipu GLM",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://open.bigmodel.cn/api/anthropic",
+        "catalog": "zhipuai",
+        "chat": "https://open.bigmodel.cn/api/paas/v4",
+        "id": "api",
+        "name": "Pay as you go"
+      },
+      {
+        "anthropic": "https://open.bigmodel.cn/api/anthropic",
+        "catalog": "zhipuai-coding-plan, zhipuai",
+        "chat": "https://open.bigmodel.cn/api/coding/paas/v4",
+        "id": "coding",
+        "name": "Coding Plan",
+        "responses": "https://open.bigmodel.cn/api/v1"
+      }
+    ],
+    "website": "https://open.bigmodel.cn",
+    "zhipuTeam": true
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.z.ai/api/anthropic",
+    "catalog": "zhipuai",
+    "chat": "https://api.z.ai/api/paas/v4",
+    "icon": "zai",
+    "id": "zai",
+    "keyPlans": true,
+    "keysUrl": "https://z.ai/manage-apikey/apikey-list",
+    "kind": "vendor",
+    "name": "Z.ai",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://api.z.ai/api/anthropic",
+        "catalog": "zhipuai",
+        "chat": "https://api.z.ai/api/paas/v4",
+        "id": "api",
+        "name": "Pay as you go"
+      },
+      {
+        "anthropic": "https://api.z.ai/api/anthropic",
+        "catalog": "zai-coding-plan, zhipuai",
+        "chat": "https://api.z.ai/api/coding/paas/v4",
+        "id": "coding",
+        "name": "Coding Plan",
+        "responses": "https://api.z.ai/api/v1"
+      }
+    ],
+    "website": "https://z.ai",
+    "zhipuTeam": true
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.minimax.io/anthropic",
+    "catalog": "minimax",
+    "chat": "https://api.minimax.io/v1",
+    "icon": "minimax-color",
+    "id": "minimax",
+    "keysUrl": "https://platform.minimax.io/user-center/basic-information/interface-key",
+    "kind": "vendor",
+    "name": "MiniMax",
+    "website": "https://platform.minimax.io"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.minimaxi.com/anthropic",
+    "catalog": "minimax",
+    "chat": "https://api.minimaxi.com/v1",
+    "icon": "minimax-color",
+    "id": "minimax-cn",
+    "keysUrl": "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    "kind": "vendor",
+    "name": "MiniMax (China)",
+    "website": "https://platform.minimaxi.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.stepfun.ai/step_plan",
+    "catalog": "stepfun-ai-step-plan, stepfun-ai",
+    "chat": "https://api.stepfun.ai/step_plan/v1",
+    "icon": "stepfun",
+    "id": "stepfun",
+    "keyPlans": true,
+    "keysUrl": "https://platform.stepfun.ai/interface-key",
+    "kind": "vendor",
+    "name": "StepFun",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://api.stepfun.ai/step_plan",
+        "chat": "https://api.stepfun.ai/step_plan/v1",
+        "id": "plan",
+        "name": "Step Plan"
+      },
+      {
+        "anthropic": "https://api.stepfun.ai",
+        "chat": "https://api.stepfun.ai/v1",
+        "id": "api",
+        "name": "Pay as you go"
+      }
+    ],
+    "website": "https://platform.stepfun.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.stepfun.com/step_plan",
+    "catalog": "stepfun-step-plan, stepfun",
+    "chat": "https://api.stepfun.com/step_plan/v1",
+    "icon": "stepfun",
+    "id": "stepfun-cn",
+    "keyPlans": true,
+    "keysUrl": "https://platform.stepfun.com/interface-key",
+    "kind": "vendor",
+    "name": "StepFun (China)",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://api.stepfun.com/step_plan",
+        "chat": "https://api.stepfun.com/step_plan/v1",
+        "id": "plan",
+        "name": "Step Plan"
+      },
+      {
+        "anthropic": "https://api.stepfun.com",
+        "chat": "https://api.stepfun.com/v1",
+        "id": "api",
+        "name": "Pay as you go"
+      }
+    ],
+    "website": "https://platform.stepfun.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://token-plan-cn.xiaomimimo.com/anthropic",
+    "catalog": "xiaomi-token-plan-cn, xiaomi",
+    "chat": "https://token-plan-cn.xiaomimimo.com/v1",
+    "icon": "mimocode",
+    "id": "xiaomi",
+    "keyPlans": true,
+    "keysUrl": "https://platform.xiaomimimo.com/token-plan",
+    "kind": "vendor",
+    "name": "Xiaomi MiMo",
+    "note": "Token Plan · pay as you go",
+    "regions": [
+      {
+        "anthropic": "https://token-plan-cn.xiaomimimo.com/anthropic",
+        "catalog": "xiaomi-token-plan-cn, xiaomi",
+        "chat": "https://token-plan-cn.xiaomimimo.com/v1",
+        "id": "plan-cn",
+        "name": "Plan · China",
+        "responses": "https://token-plan-cn.xiaomimimo.com/v1"
+      },
+      {
+        "anthropic": "https://token-plan-sgp.xiaomimimo.com/anthropic",
+        "catalog": "xiaomi-token-plan-sgp, xiaomi",
+        "chat": "https://token-plan-sgp.xiaomimimo.com/v1",
+        "id": "plan-sgp",
+        "name": "Plan · Singapore",
+        "responses": "https://token-plan-sgp.xiaomimimo.com/v1"
+      },
+      {
+        "anthropic": "https://token-plan-ams.xiaomimimo.com/anthropic",
+        "catalog": "xiaomi-token-plan-ams, xiaomi",
+        "chat": "https://token-plan-ams.xiaomimimo.com/v1",
+        "id": "plan-ams",
+        "name": "Plan · Europe",
+        "responses": "https://token-plan-ams.xiaomimimo.com/v1"
+      },
+      {
+        "anthropic": "https://api.xiaomimimo.com/anthropic",
+        "catalog": "xiaomi",
+        "chat": "https://api.xiaomimimo.com/v1",
+        "id": "api",
+        "name": "Pay as you go",
+        "responses": "https://api.xiaomimimo.com/v1"
+      }
+    ],
+    "responses": "https://token-plan-cn.xiaomimimo.com/v1",
+    "website": "https://platform.xiaomimimo.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.longcat.chat/anthropic",
+    "catalog": "longcat",
+    "chat": "https://api.longcat.chat/openai/v1",
+    "icon": "longcat",
+    "id": "longcat",
+    "keysUrl": "https://longcat.chat/platform/api_keys",
+    "kind": "vendor",
+    "name": "LongCat",
+    "responses": "https://api.longcat.chat/openai/v1",
+    "website": "https://longcat.chat/platform/docs/zh/api-docs"
+  },
+  {
+    "added": false,
+    "anthropic": "https://qianfan.baidubce.com/anthropic/tokenplan/personal",
+    "chat": "https://qianfan.baidubce.com/v2/tokenplan/personal",
+    "icon": "baiducloud-color",
+    "id": "baidu-qianfan",
+    "keyPlans": true,
+    "keysUrl": "https://console.bce.baidu.com/qianfan/resource/token-plan",
+    "kind": "vendor",
+    "models": [
+      "qianfan-code-latest",
+      "deepseek-v4.1-flash",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro-0813",
+      "deepseek-v4-flash",
+      "deepseek-v4-flash-0731",
+      "deepseek-v3.2",
+      "glm-5.3",
+      "glm-5.3-flash",
+      "glm-5.2",
+      "glm-5.1",
+      "glm-5"
+    ],
+    "name": "Baidu Qianfan",
+    "noList": true,
+    "note": "Token Plan · pay as you go",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://qianfan.baidubce.com/anthropic/tokenplan/personal",
+        "chat": "https://qianfan.baidubce.com/v2/tokenplan/personal",
+        "id": "personal",
+        "name": "Token Plan Personal",
+        "responses": "https://qianfan.baidubce.com/v2/tokenplan/personal"
+      },
+      {
+        "anthropic": "https://qianfan.baidubce.com/anthropic/tokenplan/team",
+        "chat": "https://qianfan.baidubce.com/v2/tokenplan/team",
+        "id": "team",
+        "name": "Token Plan Enterprise",
+        "responses": "https://qianfan.baidubce.com/v2/tokenplan/team"
+      },
+      {
+        "anthropic": "https://qianfan.baidubce.com/anthropic",
+        "chat": "https://qianfan.baidubce.com/v2",
+        "id": "api",
+        "keysUrl": "https://console.bce.baidu.com/iam/#/iam/apikey/list",
+        "lists": true,
+        "name": "Pay as you go",
+        "responses": "https://qianfan.baidubce.com/v2"
+      }
+    ],
+    "responses": "https://qianfan.baidubce.com/v2/tokenplan/personal",
+    "website": "https://cloud.baidu.com/doc/qianfan/s/Dmrabu8b6"
+  },
+  {
+    "accessKey": true,
+    "accessKeyRegions": [
+      "plan",
+      "enterprise-intl"
+    ],
+    "accessKeyVendor": "tencent",
+    "added": false,
+    "anthropic": "https://tokenhub.tencentmaas.com/plan/anthropic",
+    "chat": "https://tokenhub.tencentmaas.com/plan/v3",
+    "icon": "tencentcloud-color",
+    "id": "tencent-cloud",
+    "keyPlans": true,
+    "keysUrl": "https://console.cloud.tencent.com/tokenhub/tokenplan",
+    "kind": "vendor",
+    "name": "Tencent Cloud",
+    "note": "Token Plan · pay as you go",
+    "regions": [
+      {
+        "anthropic": "https://tokenhub.tencentmaas.com/plan/anthropic",
+        "catalog": "tencent-token-plan, tencent-tokenhub",
+        "chat": "https://tokenhub.tencentmaas.com/plan/v3",
+        "id": "plan",
+        "keysUrl": "https://console.cloud.tencent.com/tokenhub/tokenplan",
+        "models": [
+          "tc-code-latest",
+          "auto",
+          "hy4",
+          "hy4-flash",
+          "hy3",
+          "glm-5.4",
+          "glm-5.3",
+          "glm-5.3-flash",
+          "glm-5.3-flashx",
+          "glm-5.2",
+          "kimi-k3.1-pro",
+          "kimi-k3.1-pro-highspeed",
+          "kimi-k3",
+          "kimi-k2.7-code",
+          "kimi-k2.7-code-highspeed",
+          "kimi-k2.6",
+          "deepseek-v4.1-flash-1017",
+          "deepseek-v4.1-flash",
+          "deepseek-v4-pro",
+          "deepseek-v4-pro-0813",
+          "deepseek-v4-pro-202606",
+          "minimax-m3.1-flash",
+          "minimax-m3",
+          "mimo-v2.6-pro",
+          "mimo-v2.6-flash"
+        ],
+        "name": "Plan · China",
+        "responses": "https://tokenhub.tencentmaas.com/plan/v3",
+        "website": "https://cloud.tencent.com/document/product/1823/130060"
+      },
+      {
+        "anthropic": "https://tokenhub.tencentmaas.com",
+        "catalog": "tencent-tokenhub",
+        "chat": "https://tokenhub.tencentmaas.com/v1",
+        "id": "cn",
+        "keysUrl": "https://console.cloud.tencent.com/tokenhub/apikey",
+        "name": "Pay as you go · China",
+        "responses": "https://tokenhub.tencentmaas.com/v1",
+        "website": "https://cloud.tencent.com/document/product/1823/130078"
+      },
+      {
+        "anthropic": "https://tokenhub-intl.tencentmaas.com",
+        "catalog": "tencent-tokenhub",
+        "chat": "https://tokenhub-intl.tencentmaas.com/v1",
+        "id": "intl",
+        "keysUrl": "https://console.tencentcloud.com/tokenhub/apikey",
+        "name": "Pay as you go · Global",
+        "responses": "https://tokenhub-intl.tencentmaas.com/v1",
+        "website": "https://www.tencentcloud.com/document/product/1300/78939"
+      },
+      {
+        "anthropic": "https://tokenhub-intl.tencentmaas.com/plan/anthropic",
+        "chat": "https://tokenhub-intl.tencentmaas.com/plan/v3",
+        "id": "enterprise-intl",
+        "keysUrl": "https://console.tencentcloud.com/tokenhub/tokenplan",
+        "models": [
+          "auto",
+          "hy4",
+          "hy4-flash",
+          "glm-5.3",
+          "glm-5.3-flash",
+          "glm-5.3-flashx",
+          "glm-5.2",
+          "kimi-k3.1-pro",
+          "kimi-k3.1-pro-highspeed",
+          "kimi-k3",
+          "kimi-k2.7-code",
+          "kimi-k2.7-code-highspeed",
+          "deepseek-v4.1-flash-1017",
+          "deepseek-v4.1-flash",
+          "deepseek-v4-pro",
+          "deepseek-v4-pro-0813",
+          "deepseek-v4-pro-202606",
+          "minimax-m3.1-flash",
+          "minimax-m3",
+          "mimo-v2.6-pro",
+          "mimo-v2.6-flash"
+        ],
+        "name": "Enterprise plan · Global",
+        "responses": "https://tokenhub-intl.tencentmaas.com/plan/v3",
+        "website": "https://cloud.tencent.com/document/product/1823/130659"
+      }
+    ],
+    "responses": "https://tokenhub.tencentmaas.com/plan/v3",
+    "website": "https://cloud.tencent.com/document/product/1823/130060"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.modelarts-maas.com/plan/anthropic",
+    "chat": "https://api.modelarts-maas.com/plan/v2",
+    "icon": "huaweicloud-color",
+    "id": "huaweicloud",
+    "keyPlans": true,
+    "keysUrl": "https://console.huaweicloud.com/modelarts/?#/model-studio/authmanage",
+    "kind": "vendor",
+    "models": [
+      "glm-5.3",
+      "glm-5.1",
+      "kimi-k2.6",
+      "deepseek-v4.1-flash",
+      "deepseek-v4-flash"
+    ],
+    "name": "Huawei Cloud MaaS",
+    "note": "Token Plan · 西南-贵阳一",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://api.modelarts-maas.com/plan/anthropic",
+        "chat": "https://api.modelarts-maas.com/plan/v2",
+        "id": "plan",
+        "name": "Token Plan"
+      },
+      {
+        "anthropic": "https://api.modelarts-maas.com/anthropic",
+        "chat": "https://api.modelarts-maas.com/openai/v1",
+        "id": "api",
+        "name": "Pay as you go"
+      }
+    ],
+    "short": "Huawei Cloud",
+    "website": "https://support.huaweicloud.com/Token-plan-maas/tokenplan-maas-0001.html"
+  },
+  {
+    "accessKey": true,
+    "accessKeyVendor": "volcengine",
+    "added": false,
+    "anthropic": "https://ark.cn-beijing.volces.com/api/coding",
+    "chat": "https://ark.cn-beijing.volces.com/api/coding/v3",
+    "icon": "volcengine-color",
+    "id": "volcengine",
+    "keyPlans": true,
+    "keysUrl": "https://ark.volcengine.com/region:cn-beijing/apikey",
+    "kind": "vendor",
+    "name": "Volcengine Ark",
+    "noList": true,
+    "note": "火山方舟 · Coding / Agent Plan",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "anthropic": "https://ark.cn-beijing.volces.com/api/coding",
+        "catalog": "volcengine-coding-plan, volcengine",
+        "chat": "https://ark.cn-beijing.volces.com/api/coding/v3",
+        "embeddings": [
+          "doubao-embedding-vision"
+        ],
+        "id": "coding",
+        "models": [
+          "ark-code-latest",
+          "doubao-seed-evolving",
+          "doubao-seed-2.1-pro",
+          "doubao-seed-2.1-lite",
+          "doubao-seed-2.0-mini",
+          "minimax-m3",
+          "glm-5.3",
+          "glm-5.3-flash",
+          "deepseek-v4.1-flash",
+          "deepseek-v4.1-flash-economy",
+          "deepseek-v4-flash",
+          "deepseek-v4-pro",
+          "kimi-k2.8-preview",
+          "kimi-k3",
+          "kimi-k3.1-pro"
+        ],
+        "name": "Coding Plan",
+        "responses": "https://ark.cn-beijing.volces.com/api/coding/v3"
+      },
+      {
+        "anthropic": "https://ark.cn-beijing.volces.com/api/plan",
+        "catalog": "volcengine-coding-plan, volcengine",
+        "chat": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "drawers": [
+          "doubao-seedream-5-0-pro",
+          "doubao-seedream-5.0-flash",
+          "doubao-seedream-5.5"
+        ],
+        "embeddings": [
+          "doubao-embedding-vision"
+        ],
+        "id": "agent",
+        "models": [
+          "ark-code-latest",
+          "doubao-seed-evolving",
+          "doubao-seed-2.1-pro",
+          "doubao-seed-2.1-lite",
+          "doubao-seed-2.0-mini",
+          "minimax-m3",
+          "glm-5.3",
+          "glm-5.3-flash",
+          "deepseek-v4.1-flash",
+          "deepseek-v4.1-flash-economy",
+          "deepseek-v4-flash",
+          "deepseek-v4-pro",
+          "kimi-k2.8-preview",
+          "kimi-k3",
+          "kimi-k3.1-pro"
+        ],
+        "name": "Agent Plan",
+        "responses": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "videos": [
+          "doubao-seedance-2.0",
+          "doubao-seedance-2.0-fast",
+          "doubao-seedance-2.0-mini",
+          "doubao-seedance-2.5",
+          "doubao-seedance-2.5-flash"
+        ]
+      },
+      {
+        "catalog": "volcengine",
+        "chat": "https://ark.cn-beijing.volces.com/api/v3",
+        "id": "api",
+        "lists": true,
+        "name": "Pay as you go",
+        "responses": "https://ark.cn-beijing.volces.com/api/v3"
+      }
+    ],
+    "responses": "https://ark.cn-beijing.volces.com/api/coding/v3",
+    "website": "https://www.volcengine.com/docs/82379/1925114"
+  },
+  {
+    "added": false,
+    "anthropic": "https://dashscope-intl.aliyuncs.com/apps/anthropic",
+    "catalog": "alibaba",
+    "chat": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "icon": "qwen-color",
+    "id": "qwen",
+    "keysUrl": "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key",
+    "kind": "vendor",
+    "name": "Qwen",
+    "note": "DashScope · intl",
+    "website": "https://modelstudio.console.alibabacloud.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://dashscope.aliyuncs.com/apps/anthropic",
+    "catalog": "alibaba",
+    "chat": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "icon": "qwen-color",
+    "id": "qwen-cn",
+    "keysUrl": "https://bailian.console.aliyun.com/?tab=model#/api-key",
+    "kind": "vendor",
+    "name": "Qwen (China)",
+    "note": "DashScope · China",
+    "website": "https://bailian.console.aliyun.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+    "catalog": "alibaba-token-plan-cn, alibaba",
+    "chat": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    "drawers": [
+      "qwen-image-3.0-pro",
+      "wan2.7-image",
+      "wan2.7-image-pro"
+    ],
+    "icon": "qwen-color",
+    "id": "qwen-token-plan",
+    "keysUrl": "https://platform.qianwenai.com/home/analytics/token-plan/individual",
+    "kind": "vendor",
+    "models": [
+      "auto",
+      "qwen4-max",
+      "qwen4-max-preview",
+      "qwen3.8-max",
+      "qwen3.8-flash",
+      "qwen3.7-max",
+      "qwen3.7-plus",
+      "qwen3.6-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro-0813",
+      "deepseek-v4-flash-0731",
+      "glm-5.3",
+      "glm-5.2"
+    ],
+    "name": "Qwen Token Plan",
+    "note": "Qwen AI platform · subscription",
+    "short": "Qwen Plan",
+    "speakers": [
+      "qwen-audio-3.0-tts-plus"
+    ],
+    "transcribers": [
+      "qwen-audio-3.0-asr-flash"
+    ],
+    "videos": [
+      "wan3.0-video",
+      "happyhorse-1.1-t2v",
+      "happyhorse-1.1-i2v",
+      "happyhorse-1.1-r2v"
+    ],
+    "website": "https://platform.qianwenai.com/docs/token-plan/overview"
+  },
+  {
+    "accessKey": true,
+    "accessKeyVendor": "alibaba",
+    "added": false,
+    "anthropic": "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+    "catalog": "alibaba-token-plan-cn, alibaba",
+    "chat": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "decide": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "drawers": [
+      "qwen-image-3.0-pro",
+      "wan2.7-image",
+      "wan2.7-image-pro"
+    ],
+    "icon": "bailian-color",
+    "id": "bailian-token-plan",
+    "keysUrl": "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal",
+    "kind": "vendor",
+    "models": [
+      "auto",
+      "qwen4-max",
+      "qwen4-max-preview",
+      "qwen3.8-max",
+      "qwen3.8-flash",
+      "qwen3.7-max",
+      "qwen3.7-plus",
+      "qwen3.6-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro-0813",
+      "deepseek-v4-flash-0731",
+      "glm-5.3",
+      "glm-5.2"
+    ],
+    "name": "Bailian Token Plan",
+    "note": "Alibaba Cloud Bailian · subscription",
+    "short": "Bailian Plan",
+    "speakers": [
+      "qwen-audio-3.0-tts-plus"
+    ],
+    "transcribers": [
+      "qwen-audio-3.0-asr-flash"
+    ],
+    "videos": [
+      "wan3.0-video",
+      "happyhorse-1.1-t2v",
+      "happyhorse-1.1-i2v",
+      "happyhorse-1.1-r2v"
+    ],
+    "website": "https://help.aliyun.com/zh/model-studio/token-plan-overview"
+  },
+  {
+    "accessKey": true,
+    "accessKeyVendor": "alibaba",
+    "added": false,
+    "anthropic": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+    "catalog": "alibaba-token-plan, alibaba",
+    "chat": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "drawers": [
+      "qwen-image-3.0-pro",
+      "wan2.7-image",
+      "wan2.7-image-pro"
+    ],
+    "icon": "bailian-color",
+    "id": "alibaba-token-plan",
+    "keysUrl": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=globalset#/efm/token_plan",
+    "kind": "vendor",
+    "models": [
+      "auto",
+      "qwen4-max",
+      "qwen4-max-preview",
+      "qwen3.8-max",
+      "qwen3.8-flash",
+      "qwen3.7-max",
+      "qwen3.7-plus",
+      "qwen3.6-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro-0813",
+      "deepseek-v4-flash-0731",
+      "glm-5.3",
+      "glm-5.2"
+    ],
+    "name": "Alibaba Cloud Token Plan",
+    "note": "Alibaba Cloud Model Studio · subscription",
+    "short": "Alibaba Plan",
+    "speakers": [
+      "qwen-audio-3.0-tts-plus"
+    ],
+    "transcribers": [
+      "qwen-audio-3.0-asr-flash"
+    ],
+    "videos": [
+      "wan3.0-video",
+      "happyhorse-1.1-t2v",
+      "happyhorse-1.1-i2v",
+      "happyhorse-1.1-r2v"
+    ],
+    "website": "https://www.alibabacloud.com/help/en/model-studio/token-plan-personal-quick-start"
+  },
+  {
+    "added": false,
+    "anthropic": "https://token-plan.maas.qwencloudapi.com/apps/anthropic",
+    "catalog": "alibaba-token-plan, alibaba",
+    "chat": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+    "drawers": [
+      "qwen-image-3.0-pro",
+      "wan2.7-image",
+      "wan2.7-image-pro",
+      "qwen-image-2.0-pro",
+      "qwen-image-2.0"
+    ],
+    "icon": "qwen-color",
+    "id": "qwencloud-token-plan",
+    "keysUrl": "https://home.qwencloud.com/analytics/token-plan/individual",
+    "kind": "vendor",
+    "models": [
+      "auto",
+      "qwen4-max",
+      "qwen4-max-preview",
+      "qwen3.8-max",
+      "qwen3.8-flash",
+      "qwen3.7-max",
+      "qwen3.7-plus",
+      "qwen3.6-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-1017",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro-0813",
+      "deepseek-v4-flash-0731",
+      "glm-5.3",
+      "glm-5.2"
+    ],
+    "name": "Qwen Cloud Token Plan",
+    "note": "Qwen Cloud · subscription",
+    "short": "Qwen Cloud Plan",
+    "speakers": [
+      "qwen-audio-3.0-tts-plus"
+    ],
+    "transcribers": [
+      "qwen-audio-3.0-asr-flash"
+    ],
+    "videos": [
+      "wan3.0-video",
+      "happyhorse-1.1-t2v",
+      "happyhorse-1.1-i2v",
+      "happyhorse-1.1-r2v"
+    ],
+    "website": "https://docs.qwencloud.com/token-plan/overview"
+  },
+  {
+    "added": false,
+    "anthropic": "https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic",
+    "catalog": "alibaba",
+    "chat": "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+    "icon": "qwen-color",
+    "id": "qwencloud",
+    "keysUrl": "https://home.qwencloud.com/api-keys",
+    "kind": "vendor",
+    "name": "Qwen Cloud",
+    "note": "Qwen Cloud · pay as you go",
+    "regions": [
+      {
+        "anthropic": "https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "ap-southeast-1",
+        "name": "ap-southeast-1"
+      },
+      {
+        "anthropic": "https://us-east-1.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "us-east-1",
+        "name": "us-east-1"
+      },
+      {
+        "anthropic": "https://eu-central-1.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://eu-central-1.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "eu-central-1",
+        "name": "eu-central-1"
+      },
+      {
+        "anthropic": "https://ap-northeast-1.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://ap-northeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "ap-northeast-1",
+        "name": "ap-northeast-1"
+      },
+      {
+        "anthropic": "https://cn-hongkong.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://cn-hongkong.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "cn-hongkong",
+        "name": "cn-hongkong"
+      },
+      {
+        "anthropic": "https://cn-beijing.maas.qwencloudapi.com/apps/anthropic",
+        "chat": "https://cn-beijing.maas.qwencloudapi.com/compatible-mode/v1",
+        "id": "cn-beijing",
+        "name": "cn-beijing"
+      }
+    ],
+    "website": "https://docs.qwencloud.com/developer-guides/getting-started/regions"
+  },
+  {
+    "added": false,
+    "catalog": "mistral",
+    "chat": "https://api.mistral.ai/v1",
+    "icon": "mistral-color",
+    "id": "mistral",
+    "keysUrl": "https://console.mistral.ai/api-keys",
+    "kind": "vendor",
+    "name": "Mistral",
+    "note": "API key or Vibe plan",
+    "responses": "https://api.mistral.ai/v1",
+    "website": "https://console.mistral.ai"
+  },
+  {
+    "added": false,
+    "chat": "https://api.voyageai.com/v1",
+    "embeddings": [
+      "voyage-4-large",
+      "voyage-4",
+      "voyage-4-lite",
+      "voyage-code-4",
+      "voyage-finance-2",
+      "voyage-law-2",
+      "voyage-3-large",
+      "voyage-3.5",
+      "voyage-3.5-lite",
+      "voyage-code-3",
+      "voyage-code-2"
+    ],
+    "icon": "voyage-color",
+    "id": "voyage",
+    "keysUrl": "https://dashboard.voyageai.com/organization/api-keys",
+    "kind": "vendor",
+    "name": "Voyage AI",
+    "noList": true,
+    "rerankers": [
+      "rerank-3",
+      "rerank-3-lite",
+      "rerank-2.5",
+      "rerank-2.5-lite"
+    ],
+    "website": "https://docs.voyageai.com"
+  },
+  {
+    "added": false,
+    "catalog": "groq",
+    "chat": "https://api.groq.com/openai/v1",
+    "icon": "groq",
+    "id": "groq",
+    "keysUrl": "https://console.groq.com/keys",
+    "kind": "vendor",
+    "name": "Groq",
+    "responses": "https://api.groq.com/openai/v1",
+    "website": "https://console.groq.com"
+  },
+  {
+    "accessKey": true,
+    "accessKeyVendor": "aws",
+    "added": false,
+    "anthropic": "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic",
+    "chat": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    "icon": "bedrock-color",
+    "id": "bedrock",
+    "keysUrl": "https://console.aws.amazon.com/bedrock/home#/api-keys",
+    "kind": "vendor",
+    "models": [
+      "global.anthropic.claude-opus-5-5",
+      "global.anthropic.claude-sonnet-5-5",
+      "global.anthropic.claude-sonnet-5",
+      "global.anthropic.claude-opus-5",
+      "global.anthropic.claude-fable-5-2",
+      "global.anthropic.claude-fable-5-1",
+      "global.anthropic.claude-opus-4-8",
+      "global.anthropic.claude-opus-4-7",
+      "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "global.openai.gpt-6-astra",
+      "global.openai.gpt-6-sol",
+      "global.openai.gpt-6-luna",
+      "openai.gpt-oss-120b-1:0",
+      "openai.gpt-oss-20b-1:0",
+      "qwen.qwen3-coder-480b-a35b-v1:0",
+      "deepseek.v3.2",
+      "moonshotai.kimi-k2.5",
+      "zai.glm-5",
+      "minimax.minimax-m2.5"
+    ],
+    "name": "Amazon Bedrock",
+    "noList": true,
+    "note": "Bedrock API key",
+    "regions": [
+      {
+        "anthropic": "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        "id": "us-east-1",
+        "name": "us-east-1",
+        "responses": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.us-east-2.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1",
+        "id": "us-east-2",
+        "name": "us-east-2",
+        "responses": "https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+        "id": "us-west-2",
+        "name": "us-west-2",
+        "responses": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1",
+        "id": "eu-central-1",
+        "name": "eu-central-1",
+        "responses": "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1",
+        "id": "eu-west-1",
+        "name": "eu-west-1",
+        "responses": "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.eu-west-3.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.eu-west-3.amazonaws.com/openai/v1",
+        "id": "eu-west-3",
+        "name": "eu-west-3",
+        "responses": "https://bedrock-runtime.eu-west-3.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.ap-northeast-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.ap-northeast-1.amazonaws.com/openai/v1",
+        "id": "ap-northeast-1",
+        "name": "ap-northeast-1",
+        "responses": "https://bedrock-runtime.ap-northeast-1.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.ap-southeast-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.ap-southeast-1.amazonaws.com/openai/v1",
+        "id": "ap-southeast-1",
+        "name": "ap-southeast-1",
+        "responses": "https://bedrock-runtime.ap-southeast-1.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.ap-southeast-2.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.ap-southeast-2.amazonaws.com/openai/v1",
+        "id": "ap-southeast-2",
+        "name": "ap-southeast-2",
+        "responses": "https://bedrock-runtime.ap-southeast-2.amazonaws.com/openai/v1"
+      },
+      {
+        "anthropic": "https://bedrock-runtime.ap-south-1.amazonaws.com/anthropic",
+        "chat": "https://bedrock-runtime.ap-south-1.amazonaws.com/openai/v1",
+        "id": "ap-south-1",
+        "name": "ap-south-1",
+        "responses": "https://bedrock-runtime.ap-south-1.amazonaws.com/openai/v1"
+      }
+    ],
+    "responses": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    "website": "https://aws.amazon.com/bedrock/"
+  },
+  {
+    "accessKey": true,
+    "accessKeyVendor": "aws",
+    "added": false,
+    "anthropic": "https://bedrock-mantle.us-east-1.api.aws/anthropic",
+    "chat": "https://bedrock-mantle.us-east-1.api.aws/v1",
+    "icon": "bedrock-color",
+    "id": "bedrock-mantle",
+    "keysUrl": "https://console.aws.amazon.com/bedrock/home#/api-keys",
+    "kind": "vendor",
+    "name": "Amazon Bedrock (Mantle)",
+    "note": "Bedrock API key",
+    "regions": [
+      {
+        "anthropic": "https://bedrock-mantle.us-east-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.us-east-1.api.aws/v1",
+        "id": "us-east-1",
+        "name": "us-east-1",
+        "responses": "https://bedrock-mantle.us-east-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.us-east-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.us-east-2.api.aws/v1",
+        "id": "us-east-2",
+        "name": "us-east-2",
+        "responses": "https://bedrock-mantle.us-east-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.us-west-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.us-west-2.api.aws/v1",
+        "id": "us-west-2",
+        "name": "us-west-2",
+        "responses": "https://bedrock-mantle.us-west-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-central-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-central-1.api.aws/v1",
+        "id": "eu-central-1",
+        "name": "eu-central-1",
+        "responses": "https://bedrock-mantle.eu-central-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-central-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-central-2.api.aws/v1",
+        "id": "eu-central-2",
+        "name": "eu-central-2",
+        "responses": "https://bedrock-mantle.eu-central-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-north-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-north-1.api.aws/v1",
+        "id": "eu-north-1",
+        "name": "eu-north-1",
+        "responses": "https://bedrock-mantle.eu-north-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-south-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-south-1.api.aws/v1",
+        "id": "eu-south-1",
+        "name": "eu-south-1",
+        "responses": "https://bedrock-mantle.eu-south-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-west-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-west-1.api.aws/v1",
+        "id": "eu-west-1",
+        "name": "eu-west-1",
+        "responses": "https://bedrock-mantle.eu-west-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.eu-west-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.eu-west-2.api.aws/v1",
+        "id": "eu-west-2",
+        "name": "eu-west-2",
+        "responses": "https://bedrock-mantle.eu-west-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-northeast-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-northeast-1.api.aws/v1",
+        "id": "ap-northeast-1",
+        "name": "ap-northeast-1",
+        "responses": "https://bedrock-mantle.ap-northeast-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-northeast-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-northeast-2.api.aws/v1",
+        "id": "ap-northeast-2",
+        "name": "ap-northeast-2",
+        "responses": "https://bedrock-mantle.ap-northeast-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-south-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-south-1.api.aws/v1",
+        "id": "ap-south-1",
+        "name": "ap-south-1",
+        "responses": "https://bedrock-mantle.ap-south-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-southeast-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-southeast-1.api.aws/v1",
+        "id": "ap-southeast-1",
+        "name": "ap-southeast-1",
+        "responses": "https://bedrock-mantle.ap-southeast-1.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-southeast-2.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-southeast-2.api.aws/v1",
+        "id": "ap-southeast-2",
+        "name": "ap-southeast-2",
+        "responses": "https://bedrock-mantle.ap-southeast-2.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-southeast-3.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-southeast-3.api.aws/v1",
+        "id": "ap-southeast-3",
+        "name": "ap-southeast-3",
+        "responses": "https://bedrock-mantle.ap-southeast-3.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.ap-southeast-4.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.ap-southeast-4.api.aws/v1",
+        "id": "ap-southeast-4",
+        "name": "ap-southeast-4",
+        "responses": "https://bedrock-mantle.ap-southeast-4.api.aws/v1"
+      },
+      {
+        "anthropic": "https://bedrock-mantle.sa-east-1.api.aws/anthropic",
+        "chat": "https://bedrock-mantle.sa-east-1.api.aws/v1",
+        "id": "sa-east-1",
+        "name": "sa-east-1",
+        "responses": "https://bedrock-mantle.sa-east-1.api.aws/v1"
+      }
+    ],
+    "responses": "https://bedrock-mantle.us-east-1.api.aws/v1",
+    "short": "Bedrock Mantle",
+    "website": "https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html"
+  },
+  {
+    "added": false,
+    "catalog": "azure, openai",
+    "endpoint": "https://<resource>.openai.azure.com",
+    "endpointHint": "Your resource's endpoint, from Keys and Endpoint in the Azure portal. Once added, magpie asks the resource for its deployments with this key, over its v1 API; the deployments' names are the model ids.",
+    "icon": "azure-color",
+    "id": "azure",
+    "keysUrl": "https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/OpenAI",
+    "kind": "vendor",
+    "name": "Azure OpenAI",
+    "note": "your resource's endpoint and key",
+    "website": "https://ai.azure.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://ollama.com",
+    "catalog": "ollama-cloud",
+    "chat": "https://ollama.com/v1",
+    "decide": "https://ollama.com/v1",
+    "icon": "ollama",
+    "id": "ollama-cloud",
+    "keysUrl": "https://ollama.com/settings/keys",
+    "kind": "vendor",
+    "name": "Ollama Cloud",
+    "note": "cloud models, with an API key",
+    "website": "https://docs.ollama.com/cloud"
+  },
+  {
+    "added": false,
+    "chat": "https://inference-api.nousresearch.com/v1",
+    "icon": "nousresearch",
+    "id": "nous",
+    "keysUrl": "https://portal.nousresearch.com",
+    "kind": "vendor",
+    "name": "Nous Portal",
+    "note": "Nous Research · Hermes and other models",
+    "website": "https://portal.nousresearch.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://openrouter.ai/api",
+    "catalog": "openrouter",
+    "chat": "https://openrouter.ai/api/v1",
+    "decide": "https://openrouter.ai/api/v1",
+    "headerHints": [
+      "HTTP-Referer",
+      "X-OpenRouter-Title"
+    ],
+    "icon": "openrouter",
+    "id": "openrouter",
+    "keysUrl": "https://openrouter.ai/keys",
+    "kind": "relay",
+    "name": "OpenRouter",
+    "website": "https://openrouter.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://ai-gateway.vercel.sh",
+    "catalog": "vercel",
+    "chat": "https://ai-gateway.vercel.sh/v1",
+    "decide": "https://ai-gateway.vercel.sh/v1/decisions",
+    "icon": "vercel",
+    "id": "vercel",
+    "keysUrl": "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    "kind": "relay",
+    "name": "Vercel AI Gateway",
+    "responses": "https://ai-gateway.vercel.sh/v1",
+    "website": "https://vercel.com/docs/ai-gateway"
+  },
+  {
+    "added": false,
+    "chat": "https://api.gmi-serving.com/v1",
+    "icon": "gmicloud",
+    "id": "gmicloud",
+    "keysUrl": "https://console.gmicloud.ai",
+    "kind": "relay",
+    "name": "GMI Cloud",
+    "website": "https://www.gmicloud.ai"
+  },
+  {
+    "added": false,
+    "catalog": "nebius",
+    "chat": "https://api.tokenfactory.nebius.com/v1",
+    "icon": "nebius",
+    "id": "nebius",
+    "keysUrl": "https://tokenfactory.nebius.com/project/api-keys",
+    "kind": "relay",
+    "name": "Nebius Token Factory",
+    "short": "Nebius",
+    "website": "https://docs.tokenfactory.nebius.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.synthetic.new/anthropic",
+    "catalog": "synthetic",
+    "chat": "https://api.synthetic.new/openai/v1",
+    "icon": "synthetic",
+    "id": "synthetic",
+    "keysUrl": "https://synthetic.new/settings/api",
+    "kind": "relay",
+    "name": "Synthetic",
+    "website": "https://dev.synthetic.new/docs/api/overview"
+  },
+  {
+    "added": false,
+    "anthropic": "https://opencode.ai/inference/go/anthropic",
+    "catalog": "opencode-go",
+    "chat": "https://opencode.ai/inference/go/openai/v1",
+    "decide": "https://opencode.ai/inference/go/systemone/v1",
+    "icon": "opencode",
+    "id": "opencode-go",
+    "keysUrl": "https://opencode.ai/auth",
+    "kind": "relay",
+    "name": "OpenCode Go",
+    "note": "open coding models, $10/month",
+    "ownClient": true,
+    "responses": "https://opencode.ai/inference/go/openai/v1",
+    "website": "https://opencode.ai/docs/go"
+  },
+  {
+    "added": false,
+    "chat": "https://api.cline.bot/api/v1",
+    "icon": "cline",
+    "id": "clinepass",
+    "keysUrl": "https://app.cline.bot",
+    "kind": "relay",
+    "models": [
+      "cline-pass/glm-5.3",
+      "cline-pass/glm-5.3-flash",
+      "cline-pass/kimi-k3",
+      "cline-pass/deepseek-v4-pro",
+      "cline-pass/deepseek-v4.1-flash",
+      "cline-pass/mimo-v2.5",
+      "cline-pass/mimo-v2.5-pro",
+      "cline-pass/minimax-m3",
+      "cline-pass/muse-spark-1.3-contributor",
+      "cline-pass/qwen3.8-max",
+      "cline-pass/qwen3.7-max",
+      "cline-pass/qwen3.7-plus"
+    ],
+    "name": "ClinePass",
+    "note": "open coding models, $9.99/month",
+    "only": "cline-pass/",
+    "ownClient": true,
+    "website": "https://docs.cline.bot/getting-started/clinepass"
+  },
+  {
+    "added": false,
+    "anthropic": "https://opencode.ai/zen",
+    "catalog": "opencode",
+    "chat": "https://opencode.ai/zen/v1",
+    "decide": "https://opencode.ai/zen/v1",
+    "icon": "opencode",
+    "id": "opencode-zen",
+    "keyHint": "optional: free models need no key",
+    "keysUrl": "https://opencode.ai/auth",
+    "kind": "relay",
+    "name": "OpenCode Zen",
+    "noKey": true,
+    "ownClient": true,
+    "responses": "https://opencode.ai/zen/v1",
+    "website": "https://opencode.ai/docs/zen"
+  },
+  {
+    "added": false,
+    "chat": "https://api.kilo.ai/api/openrouter",
+    "icon": "kilo",
+    "id": "kilo",
+    "keyHint": "optional: free models need no key",
+    "keysUrl": "https://app.kilo.ai",
+    "kind": "relay",
+    "name": "Kilo Gateway",
+    "noKey": true,
+    "note": "free models with no key",
+    "ownClient": true,
+    "website": "https://kilo.ai/docs/gateway"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.commandcode.ai/provider",
+    "chat": "https://api.commandcode.ai/provider/v1",
+    "icon": "commandcode",
+    "id": "commandcode",
+    "keysUrl": "https://commandcode.ai/settings/keys",
+    "kind": "relay",
+    "name": "Command Code",
+    "responses": "https://api.commandcode.ai/provider/v1",
+    "website": "https://commandcode.ai/docs/provider"
+  },
+  {
+    "added": false,
+    "catalog": "togetherai",
+    "chat": "https://api.together.xyz/v1",
+    "icon": "together-color",
+    "id": "together",
+    "keysUrl": "https://api.together.ai/settings/api-keys",
+    "kind": "relay",
+    "name": "Together AI",
+    "website": "https://api.together.ai"
+  },
+  {
+    "added": false,
+    "catalog": "fireworks-ai",
+    "chat": "https://api.fireworks.ai/inference/v1",
+    "icon": "fireworks-color",
+    "id": "fireworks",
+    "keysUrl": "https://app.fireworks.ai/settings/users/api-keys",
+    "kind": "relay",
+    "name": "Fireworks",
+    "website": "https://fireworks.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.fireworks.ai/inference",
+    "chat": "https://api.fireworks.ai/inference/v1",
+    "headerHints": [
+      "x-anthropic-api-key",
+      "x-openai-api-key"
+    ],
+    "icon": "fireworks-color",
+    "id": "fireworks-nexus",
+    "keysUrl": "https://nexus.fireworks.ai/settings/api-keys",
+    "kind": "relay",
+    "models": [
+      "auto"
+    ],
+    "name": "Fireworks Nexus",
+    "noList": true,
+    "note": "Nexus Auto · Pro, Team, Enterprise",
+    "responses": "https://api.fireworks.ai/inference/v1",
+    "short": "Nexus",
+    "website": "https://docs.fireworks.ai/nexus"
+  },
+  {
+    "added": false,
+    "catalog": "siliconflow",
+    "chat": "https://api.siliconflow.cn/v1",
+    "icon": "siliconcloud-color",
+    "id": "siliconflow",
+    "keyPlans": true,
+    "keysUrl": "https://cloud.siliconflow.cn/account/ak",
+    "kind": "relay",
+    "name": "SiliconFlow",
+    "regions": [
+      {
+        "chat": "https://api.siliconflow.cn/v1",
+        "id": "cn",
+        "name": "China"
+      },
+      {
+        "chat": "https://api.siliconflow.com/v1",
+        "id": "intl",
+        "keysUrl": "https://cloud.siliconflow.com/account/ak",
+        "name": "Global",
+        "website": "https://cloud.siliconflow.com"
+      }
+    ],
+    "website": "https://cloud.siliconflow.cn"
+  },
+  {
+    "added": false,
+    "catalog": "nvidia",
+    "chat": "https://integrate.api.nvidia.com/v1",
+    "icon": "nvidia-color",
+    "id": "nvidia",
+    "keysUrl": "https://build.nvidia.com/settings/api-keys",
+    "kind": "relay",
+    "name": "NVIDIA NIM",
+    "website": "https://build.nvidia.com"
+  },
+  {
+    "added": false,
+    "catalog": "modelscope",
+    "chat": "https://api-inference.modelscope.cn/v1",
+    "icon": "modelscope-color",
+    "id": "modelscope",
+    "keysUrl": "https://modelscope.cn/my/myaccesstoken",
+    "kind": "relay",
+    "name": "ModelScope",
+    "note": "魔搭 · API-Inference",
+    "responses": "https://api-inference.modelscope.cn/v1",
+    "website": "https://modelscope.cn/docs/model-service/API-Inference/intro"
+  },
+  {
+    "added": false,
+    "anthropic": "https://aihubmix.com",
+    "chat": "https://aihubmix.com/v1",
+    "icon": "aihubmix-color",
+    "id": "aihubmix",
+    "keysUrl": "https://console.aihubmix.com/token",
+    "kind": "relay",
+    "name": "AiHubMix",
+    "website": "https://aihubmix.com"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.pipellm.ai",
+    "chat": "https://api.pipellm.ai/openai/v1",
+    "icon": "pipellm-color",
+    "id": "pipellm",
+    "keysUrl": "https://console.pipellm.ai",
+    "kind": "relay",
+    "name": "PipeLLM",
+    "responses": "https://api.pipellm.ai/v1",
+    "website": "https://www.pipellm.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.302.ai",
+    "chat": "https://api.302.ai/v1",
+    "icon": "ai302-color",
+    "id": "302ai",
+    "keysUrl": "https://302.ai/api-keys/list",
+    "kind": "relay",
+    "name": "302.AI",
+    "website": "https://302.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://open.cherryin.ai",
+    "chat": "https://open.cherryin.ai/v1",
+    "icon": "cherryin-color",
+    "id": "cherryin",
+    "keysUrl": "https://open.cherryin.ai/console/token",
+    "kind": "relay",
+    "name": "CherryIN",
+    "responses": "https://open.cherryin.ai/v1",
+    "website": "https://open.cherryin.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "https://app.yylx.io",
+    "chat": "https://app.yylx.io/v1",
+    "icon": "yylx",
+    "id": "yylx",
+    "keysUrl": "https://app.yylx.io/keys",
+    "kind": "relay",
+    "name": "鱼鱼连线",
+    "regions": [
+      {
+        "anthropic": "https://app.yylx.io",
+        "chat": "https://app.yylx.io/v1",
+        "id": "auto",
+        "name": "Auto"
+      },
+      {
+        "anthropic": "https://global.yylx.io",
+        "chat": "https://global.yylx.io/v1",
+        "id": "global",
+        "name": "Global"
+      },
+      {
+        "anthropic": "https://cn.yylx.io",
+        "chat": "https://cn.yylx.io/v1",
+        "id": "cn",
+        "name": "China Mainland"
+      }
+    ],
+    "website": "https://yylx.io"
+  },
+  {
+    "added": false,
+    "anthropic": "https://api.aigocode.dev",
+    "chat": "https://api.aigocode.dev/v1",
+    "icon": "aigocode",
+    "id": "aigocode",
+    "keysUrl": "https://www.aigocode.net/dashboard/keys",
+    "kind": "relay",
+    "name": "AIGoCode",
+    "responses": "https://api.aigocode.dev/v1",
+    "website": "https://www.aigocode.net/invite/MAGPIE?utm_source=magpie&utm_medium=app"
+  },
+  {
+    "added": false,
+    "decide": "https://api.typesafe.ai/v1",
+    "icon": "typesafe",
+    "id": "typesafe",
+    "keysUrl": "https://console.typesafe.ai/keys",
+    "kind": "vendor",
+    "name": "TypeSafe Jev",
+    "note": "routes groups · picks model and effort",
+    "website": "https://typesafe.ai"
+  },
+  {
+    "added": false,
+    "decide": "https://ai-gateway.vercel.sh/typesafe",
+    "icon": "vercel",
+    "id": "vercel-jev",
+    "keysUrl": "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    "kind": "relay",
+    "name": "Jev · Vercel AI Gateway",
+    "note": "routes groups · picks model and effort",
+    "website": "https://vercel.com/ai-gateway/models/jev"
+  },
+  {
+    "added": false,
+    "decide": "https://api.cloudflare.com/client/v4",
+    "icon": "cloudflare-color",
+    "id": "cloudflare-jev",
+    "keysUrl": "https://dash.cloudflare.com/profile/api-tokens",
+    "kind": "relay",
+    "name": "Cloudflare Workers AI · Jev, Clef",
+    "note": "routes groups · picks model and effort",
+    "website": "https://developers.cloudflare.com/ai/models/typesafe/jev/"
+  },
+  {
+    "added": false,
+    "decide": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "icon": "bailian-color",
+    "id": "bailian-decision",
+    "keysUrl": "https://bailian.console.aliyun.com/?tab=model#/api-key",
+    "kind": "vendor",
+    "name": "Bailian Decision Model",
+    "note": "routes groups · picks model and effort",
+    "regionLabel": "Plan",
+    "regions": [
+      {
+        "decide": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+        "id": "cn-beijing",
+        "name": "Workspace · Beijing"
+      },
+      {
+        "decide": "https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        "id": "ap-southeast-1",
+        "keysUrl": "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key",
+        "name": "Workspace · Singapore"
+      },
+      {
+        "decide": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+        "id": "token-plan",
+        "keysUrl": "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal",
+        "name": "Token Plan · Beijing"
+      }
+    ],
+    "short": "Bailian Decision",
+    "website": "https://help.aliyun.com/zh/model-studio/decision-model-preview"
+  },
+  {
+    "added": false,
+    "decide": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+    "icon": "qwen-color",
+    "id": "qwen-decision",
+    "keysUrl": "https://platform.qianwenai.com/home/api-keys",
+    "kind": "vendor",
+    "name": "Qwen Decision Model",
+    "note": "routes groups · picks model and effort",
+    "short": "Qwen Decision",
+    "website": "https://www.qianwenai.com/models/decision-model-preview"
+  },
+  {
+    "added": false,
+    "decide": "https://ark.cn-beijing.volces.com/api/v1",
+    "icon": "volcengine-color",
+    "id": "volcengine-decision",
+    "keysUrl": "https://ark.volcengine.com/region:cn-beijing/apikey",
+    "kind": "vendor",
+    "name": "Volcengine Ark Decision",
+    "note": "routes groups · picks model and effort",
+    "short": "Ark Decision",
+    "website": "https://www.volcengine.com/product/ark"
+  },
+  {
+    "added": false,
+    "anthropic": "http://localhost:11434",
+    "chat": "http://localhost:11434/v1",
+    "decide": "http://localhost:11434/v1",
+    "icon": "ollama",
+    "id": "ollama",
+    "kind": "local",
+    "name": "Ollama",
+    "noKey": true,
+    "note": "your local models",
+    "website": "https://ollama.com"
+  },
+  {
+    "added": false,
+    "chat": "http://localhost:1234/v1",
+    "icon": "lmstudio",
+    "id": "lmstudio",
+    "kind": "local",
+    "name": "LM Studio",
+    "noKey": true,
+    "note": "local server, port 1234 by default",
+    "website": "https://lmstudio.ai"
+  },
+  {
+    "added": false,
+    "anthropic": "http://localhost:8000",
+    "chat": "http://localhost:8000/v1",
+    "decide": "http://localhost:8000/v1",
+    "icon": "omlx",
+    "id": "omlx",
+    "kind": "local",
+    "name": "oMLX",
+    "noKey": true,
+    "note": "local server, port 8000 by default",
+    "responses": "http://localhost:8000/v1",
+    "website": "https://omlx.ai"
+  },
+  {
+    "added": false,
+    "chat": "http://localhost/v1",
+    "icon": "gpustack",
+    "id": "gpustack",
+    "kind": "local",
+    "name": "GPUStack",
+    "note": "your own server and API key",
+    "website": "https://github.com/gpustack/gpustack"
+  },
+  {
+    "added": false,
+    "anthropic": "http://localhost:11234",
+    "chat": "http://localhost:11234/v1",
+    "decide": "http://localhost:11234/v1",
+    "icon": "mlx-serve",
+    "id": "mlx-serve",
+    "kind": "local",
+    "name": "MLX-Serve",
+    "noKey": true,
+    "note": "local server, port 11234 by default",
+    "responses": "http://localhost:11234/v1",
+    "website": "https://github.com/ddalcu/mlx-serve"
+  },
+  {
+    "added": false,
+    "endpoint": "http://192.168.1.20:3425",
+    "endpointHint": "The address and API key the other computer's magpie shows in Settings › Network and sharing, under Share on local network. Its models and routing groups are listed here; each request goes on in the API the agent spoke.",
+    "endpointNeeded": "The other magpie's address is needed",
+    "icon": "magpie",
+    "id": "remote-magpie",
+    "kind": "remote",
+    "name": "Remote magpie",
+    "note": "another computer's magpie, shared on its network",
+    "ownClient": true
+  }
+]

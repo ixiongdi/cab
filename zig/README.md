@@ -1,13 +1,26 @@
-# cabz — 纯 Zig CAB 网关（重写分支 MVP）
+# cabz — 纯 Zig Magpie 兼容网关（重写分支 MVP）
 
 `zig-rewrite` 分支的 Magpie Go → Zig 迁移工程：**纯 Zig 0.17.1、零第三方依赖**的私有 Magpie 网关。
 迁移状态与方法见 [MIGRATION.md](MIGRATION.md)；Magpie 参考提交 `fd47b45cd`。
 只用标准库：`std.http.Server` / `std.http.Client` / `std.json` / `std.crypto` / `std.Io` / `std.Thread`。
 `build.zig.zon` 的 `dependencies` 为空，不链接 libc，不引入 C 文件。
 
+## 两种模式
+
+- **默认（Magpie drop-in）**：读取 `~/.config/magpie`（或便携 `data/`）里的
+  `providers.json` / `settings.json` / `caller-keys.json`，按
+  `MAGPIE_ADDR` > `settings.port` > **3425** 监听，提供 `/` info、`/v1/models`、
+  Ollama 只读端点、`/v1/magpie/admin/*` 的只读视图与 routing-group 的
+  create/update/delete，以及 `/v1/messages`、`/v1/chat/completions`、`/v1/responses`
+  的现有网关核心。未 port 的 Magpie API 明确返回 501；未知路径返回 Go mux
+  的纯文本 404。provider/key 管理、catalog、usage 账本与 CLI 列表尚未 port。
+- **`--cab`（CAB 原生模式）**：旧的 `~/.cabz/config.json` 网关（3125），
+  保留 routes / CAB 管理 API / 内嵌 UI，供本仓库开发与回归；它不是
+  Magpie 兼容面。
+
 ## 当前状态
 
-已在真实链路上验证：
+CAB 原生模式（`--cab`）已在真实链路上验证：
 
 - `zig build` / `zig build test` 通过；
 - 通过本机 Anthropic 兼容上游（3425）转发非流式与 SSE 流式请求；
@@ -16,6 +29,14 @@
 - `/api/logs`、`/api/usage/summary`、`/api/dashboard/stats` 返回真实 token 统计；
 - **Anthropic ↔ OpenAI Chat ↔ OpenAI Responses 全组合协议翻译**（请求、非流式响应、SSE 流式）已跑通：
   Claude Code → Anthropic 协议 → cabz → Chat / Responses 上游均输出 `CAB ok`。
+
+Magpie 模式（默认）已通过隔离沙盒的差分对拍：核心套件 22/22 与 oracle
+（pin `fd47b45cd`）一致，覆盖 `/` info、`/v1/models`、三协议 JSON/SSE、
+重试/错误体、admin 的 providers / gateway-keys / routing-groups 视图、
+单个 group 读取与 routing-group create/update/delete，以及鉴权与
+`Cache-Control: no-store`。已知近似项（无 catalog 的价格/context/images、
+spend 为零、无 IANA 时区名、其余 admin action 501）记录在
+`parity/matrix.md`。
 
 验证记录（节选）：
 
@@ -47,7 +68,7 @@ GET /api/providers /api/groups /api/routes /api/gateway: 200
 429 + Retry-After: 1: 客户端只收到最终 200/SSE，latency≈1000ms
 ```
 
-## 已实现
+## 已实现（CAB 原生模式 `--cab`）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -89,28 +110,27 @@ cd zig
 zig build
 zig build test
 
-# 生成默认配置 ~/.cabz/config.json（已存在会报错，避免覆盖密钥）
-./zig-out/bin/cabz.exe --init
+# Magpie 模式（默认；监听 MAGPIE_ADDR > settings.port > 127.0.0.1:3425）
+./zig-out/bin/cabz.exe serve
 
-# 编辑配置后启动，默认 127.0.0.1:3125
-./zig-out/bin/cabz.exe
+# 隔离沙盒（测试用；不碰 ~/.config/magpie 与 3425）
+./zig-out/bin/cabz.exe --data-dir "$TEMP/magpie-sandbox" serve
+# --magpie PATH 是 --data-dir 的别名：给出 providers.json 或其所在目录
 
-# 浏览器打开管理界面；默认内嵌 fallback，可指向现有 web/dist
-./zig-out/bin/cabz.exe --ui-dir "C:/Users/ixion/workspace/cab/web/dist"
-# http://127.0.0.1:3125/
+# 只读 CLI（默认 Magpie 模式）
+./zig-out/bin/cabz.exe gateway-key list --data-dir "$TEMP/magpie-sandbox"
 
-# 或直接读取 Magpie 的 providers.json（供应商 + 路由组）
-./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json"
-
-# 只读 CLI
-./zig-out/bin/cabz.exe --magpie "C:/Users/ixion/.config/magpie/providers.json" providers
-./zig-out/bin/cabz.exe --config ~/.cabz/config.json groups
-./zig-out/bin/cabz.exe --config ~/.cabz/config.json routes
-./zig-out/bin/cabz.exe --config ~/.cabz/config.json gateway
+# CAB 原生模式（3125）
+./zig-out/bin/cabz.exe --cab --init             # 生成 ~/.cabz/config.json
+./zig-out/bin/cabz.exe --cab                    # 编辑配置后启动，默认 127.0.0.1:3125
+./zig-out/bin/cabz.exe --cab --ui-dir "C:/Users/ixion/workspace/cab/web/dist"
+./zig-out/bin/cabz.exe --cab providers          # 旧只读 CLI
 ```
 
-按仓库约定，3125 上只能有一个网关实例。切换测试时先停掉 Rust 的 `dev:server`，
-或给 cabz 传 `--port` 用临时端口（仅开发期）。
+`--config` / `--host` / `--port` / `--ui-dir` / `--init` 会选中 CAB 原生模式；
+Magpie 模式的地址只能用 `MAGPIE_ADDR`（或 settings.json）指定。
+按仓库约定，3125 上只能有一个 CAB 网关实例；Magpie 模式默认的 3425 也不要与
+正在运行的 Magpie 同时使用，测试请用 `--data-dir` + `MAGPIE_ADDR` 隔离。
 
 ## 配置
 
@@ -167,7 +187,6 @@ Gemini endpoint 暂不参与选路）。字段：
 - `keys`：Magpie 多 key 列表（不暴露 key 值给管理 API）；按 provider 路由模式轮换，失败 key 会冷却。
 - `routing`：`""`/`smart`、`order`、`rotate`、`weight`；`usage`/`drain` 暂按 rotate 近似。
 - `auth`：`auto`（按上游协议选 `x-api-key`/Bearer）| `x_api_key` | `bearer`。
-- `auth`：`auto`（Anthropic 用 `x-api-key`，OpenAI 用 Bearer）| `x_api_key` | `bearer`。
 - `base_url`：写 `https://host` 或 `https://host/v1` 均可，拼接时会去重 `/v1`。
 - `host` 目前必须是 IP 字面量（如 `127.0.0.1`），不支持主机名解析。
 - 客户端请求 `model: "auto"`、`"cab/auto"`、`"*/auto"` 时走 `routes` 里的 `auto`；
@@ -189,6 +208,17 @@ Gemini endpoint 暂不参与选路）。字段：
 - `fallback_cooldown_seconds`：可重试失败后 provider 冷却基数，失败次数越多冷却越长（上限 5×）。
 
 ## 管理 API
+
+下列 CAB 管理 API 只在 `--cab` 模式存在（默认 Magpie 模式的 `/api/*` 是
+`hello`/`version`/`tags`/`show`）。Magpie 模式另有
+`/v1/magpie/admin/*`：要求 `caller-keys.json` 里带 `admin` scope 的 key
+（`local` 或 `any`），返回 `Cache-Control: no-store`，浏览器
+Origin/Sec-Fetch 请求一律 403。已 port：`GET providers`、
+`GET gateway-keys`、`GET routing-groups`、`GET routing-groups/{id}`、
+`POST routing-groups/{create,update,delete}`。其余 admin action（provider/
+key 管理、group 的 save/copy/switch/arrange/pick/defaults/template/share/
+import/show、sign-in）明确返回 501；API 未列出的 action 返回与 oracle
+相同的 404 JSON。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -238,7 +268,8 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 - 错误事件统一成简单 JSON/`api_error`，未完整复刻各协议的 vendor error 事件
 - provider / group / route 均已支持写 API、原子持久化与热加载
 - 删除被 route 引用的 group 会返回 400；先改 route 或删 route
-- `--magpie` 加载的 providers.json 只读，不会被写回
+- `--cab --magpie` 加载的 providers.json 只读，不会被写回；默认 Magpie 模式读取的
+  `providers.json` 同样只读（管理写操作在 M6）
 - `weighted` 目前按请求轮换首个候选，不等同 Magpie 的完整 smooth weighted round-robin
 - affinity 已落盘，但仍是简单 JSON 重写；没有 Magpie 的 30 分钟会话清理/窗口
 - key 已按 hash 粘滞；账号（accounts）粘滞待补
@@ -253,11 +284,16 @@ SSE 流式事件顺序（含 `sequence_number`、`response.completed` 的完整 
 先启动 cabz（见上），然后：
 
 ```powershell
+# Magpie 模式（隔离沙盒；地址取 MAGPIE_ADDR/settings，key 取 caller-keys.json）
+powershell -File zig/scripts/test-cc.ps1 -MagpieHome "$env:TEMP\magpie-sandbox"
+
+# CAB 原生模式
 powershell -File zig/scripts/test-cc.ps1 -Config "$env:USERPROFILE\.cabz\config.json"
 ```
 
-脚本从配置读取端口和 `gateway_key`，用临时 `--settings` 覆盖 `ANTHROPIC_BASE_URL` /
-`ANTHROPIC_AUTH_TOKEN`，硬超时 120 秒，超时会 kill `claude.exe`。期望输出 `CAB ok`。
+脚本用临时 `--settings` 覆盖 `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`，不改
+`~/.claude/settings.json`；硬超时 120 秒，超时只 kill 脚本自己启动的 `claude.exe`
+PID（不会动其他会话）。期望输出 `CAB ok`。
 
 ## 代码结构
 

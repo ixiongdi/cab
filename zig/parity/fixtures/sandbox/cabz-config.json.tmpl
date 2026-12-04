@@ -1,0 +1,35 @@
+{
+  "host": "127.0.0.1",
+  "port": 3125,
+  "gateway_key": "",
+  "log_dir": "{{SANDBOX}}/cabz-logs",
+  "affinity_file": "{{SANDBOX}}/cabz-affinity.json",
+  "log_retention_days": 1,
+  "max_attempts": 3,
+  "fallback_cooldown_seconds": 1,
+  "affinity": "off",
+  "providers": [
+    {
+      "id": "stub-anthropic",
+      "kind": "anthropic",
+      "base_url": "{{STUB_URL}}",
+      "api_key": "sk-sandbox-upstream",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    },
+    {
+      "id": "stub-chat",
+      "kind": "openai",
+      "base_url": "{{STUB_URL}}/v1",
+      "api_key": "sk-sandbox-upstream",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    },
+    {
+      "id": "stub-responses",
+      "kind": "openai_responses",
+      "base_url": "{{STUB_URL}}/v1",
+      "api_key": "sk-sandbox-upstream",
+      "models": ["stub-model", "stub-429", "stub-sse-error"]
+    }
+  ],
+  "routes": []
+}

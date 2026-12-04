@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "stub: internal error",
+    "type": "api_error",
+    "code": "internal_error"
+  }
+}

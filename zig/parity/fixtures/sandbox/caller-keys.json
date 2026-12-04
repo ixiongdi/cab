@@ -1,0 +1,8 @@
+[
+  {
+    "id": "parity-admin",
+    "name": "parity admin",
+    "secret": "sk-magpie-parity-admin",
+    "admin": "any"
+  }
+]

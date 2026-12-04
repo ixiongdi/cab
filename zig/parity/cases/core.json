@@ -1,0 +1,257 @@
+{
+  "defaults": {
+    "timeout": 90,
+    "headers": {
+      "anthropic-version": "2023-06-01"
+    }
+  },
+  "cases": [
+    {
+      "name": "info",
+      "method": "GET",
+      "path": "/",
+      "compare": "json"
+    },
+    {
+      "name": "models",
+      "method": "GET",
+      "path": "/v1/models",
+      "compare": "json"
+    },
+    {
+      "name": "messages-json",
+      "method": "POST",
+      "path": "/v1/messages",
+      "body": {
+        "model": "stub-anthropic/stub-model",
+        "max_tokens": 16,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "messages-sse",
+      "method": "POST",
+      "path": "/v1/messages",
+      "body": {
+        "model": "stub-anthropic/stub-model",
+        "max_tokens": 16,
+        "stream": true,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "sse"
+    },
+    {
+      "name": "messages-count-tokens",
+      "method": "POST",
+      "path": "/v1/messages/count_tokens",
+      "body": {
+        "model": "stub-anthropic/stub-model",
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "messages-429",
+      "method": "POST",
+      "path": "/v1/messages",
+      "body": {
+        "model": "stub-anthropic/stub-429",
+        "max_tokens": 16,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "messages-sse-error",
+      "method": "POST",
+      "path": "/v1/messages",
+      "body": {
+        "model": "stub-anthropic/stub-sse-error",
+        "max_tokens": 16,
+        "stream": true,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "sse"
+    },
+    {
+      "name": "chat-json",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "stub-chat/stub-model",
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "chat-sse",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "stub-chat/stub-model",
+        "stream": true,
+        "stream_options": { "include_usage": true },
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "sse"
+    },
+    {
+      "name": "responses-json",
+      "method": "POST",
+      "path": "/v1/responses",
+      "body": {
+        "model": "stub-responses/stub-model",
+        "input": "ping"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "responses-sse",
+      "method": "POST",
+      "path": "/v1/responses",
+      "body": {
+        "model": "stub-responses/stub-model",
+        "input": "ping",
+        "stream": true
+      },
+      "compare": "sse"
+    },
+    {
+      "name": "admin-providers",
+      "method": "GET",
+      "path": "/v1/magpie/admin/providers",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-gateway-keys",
+      "method": "GET",
+      "path": "/v1/magpie/admin/gateway-keys",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-routing-groups",
+      "method": "GET",
+      "path": "/v1/magpie/admin/routing-groups",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-unknown-key",
+      "method": "GET",
+      "path": "/v1/magpie/admin/providers",
+      "headers": {
+        "authorization": "Bearer sk-magpie-parity-unknown"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-group-create",
+      "method": "POST",
+      "path": "/v1/magpie/admin/routing-groups/create",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "body": {
+        "id": "parity-crud",
+        "name": "Parity CRUD",
+        "members": ["stub-anthropic/stub-model"]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-group-get",
+      "method": "GET",
+      "path": "/v1/magpie/admin/routing-groups/parity-crud",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-group-update",
+      "method": "POST",
+      "path": "/v1/magpie/admin/routing-groups/update",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "body": {
+        "id": "parity-crud",
+        "note": "updated by parity"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "admin-group-delete",
+      "method": "POST",
+      "path": "/v1/magpie/admin/routing-groups/delete",
+      "headers": {
+        "authorization": "Bearer {{gateway_key}}"
+      },
+      "body": {
+        "id": "parity-crud"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "keep-alive",
+      "method": "POST",
+      "path": "/v1/messages",
+      "repeat": 2,
+      "body": {
+        "model": "stub-anthropic/stub-model",
+        "max_tokens": 16,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "chunked-request",
+      "method": "POST",
+      "path": "/v1/messages",
+      "chunked": true,
+      "body": {
+        "model": "stub-anthropic/stub-model",
+        "max_tokens": 16,
+        "messages": [
+          { "role": "user", "content": "ping" }
+        ]
+      },
+      "compare": "json"
+    },
+    {
+      "name": "options-messages",
+      "method": "OPTIONS",
+      "path": "/v1/messages",
+      "headers": {
+        "origin": "http://localhost:5173",
+        "access-control-request-method": "POST"
+      },
+      "compare": "status"
+    }
+  ]
+}
